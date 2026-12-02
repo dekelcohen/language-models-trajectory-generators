@@ -6,17 +6,17 @@
 
 ## TL;DR
 
-| Benchmark / project | Main purpose | Leaderboard | Simulator | Principal robots / embodiments |
+| Benchmark / project | Detailed task coverage | Leaderboard | Simulator | Principal robots / embodiments |
 |---|---|---|---|---|
-| [LIBERO](#libero) | Lifelong and multitask language-conditioned manipulation | No official live board found | robosuite 1.4 / MuJoCo | Single-arm tabletop manipulation, benchmarked with a Franka Panda-style arm |
-| [LIBERO-Plus](#libero-plus) | Robustness of VLA policies under seven perturbation axes | [README leaderboard](https://github.com/sylvestf/LIBERO-plus#libero-plus-benchmark-leaderboard) | Same as LIBERO | Same as LIBERO |
-| [robosuite](#robosuite) | Extensible robot-learning simulation framework and task suite | No canonical SOTA board | MuJoCo | 10 built-in arms / mobile / humanoid robots plus additional model packages |
-| [RLBench](#rlbench) | Vision-guided manipulation, few-shot, multi-task, imitation and RL research | No official board found | CoppeliaSim through PyRep | Panda is the required benchmark arm; other examples include Sawyer, Jaco, Mico, and UR5 |
-| [unitree_rl_gym](#unitree_rl_gym) | Locomotion-policy training and sim-to-real transfer | Not a benchmark or leaderboard | Isaac Gym training; MuJoCo sim-to-sim | Unitree Go2, G1, H1, H1_2 |
-| [ManiSkill](#maniskill) | GPU-parallel manipulation simulation, training, and evaluation | No central board found | SAPIEN | Broad single-arm, mobile-manipulation, hand, quadruped, and humanoid support |
-| [CALVIN](#calvin) | Long-horizon, language-conditioned tabletop manipulation | [CALVIN leaderboard](http://calvin.cs.uni-freiburg.de/) | PyBullet-based simulation with Tacto tactile sensing | 7-joint Panda-style tabletop arm and parallel gripper |
-| [ClevrSkills](#clevrskills) | Compositional visual-language reasoning and manipulation | No central board found | ManiSkill2 / SAPIEN | UFACTORY xArm 6 and Panda, both with vacuum grippers |
-| [MolmoSpaces](#molmospaces) | Large-scale open scenes, tasks, assets, and manipulation/navigation evaluation | [MolmoSpaces leaderboard](https://molmospaces.allen.ai/leaderboard) | MuJoCo benchmark runner; assets also support Isaac and ManiSkill workflows | Franka/DROID evaluation; Unitree G1 whole-body support |
+| [LIBERO](#libero) | Pick/place; push/slide/stack; spatial/relational instructions; drawers/cabinets; microwave and stove interaction. No verified tool, throw, deformable, dexterous-hand, or precision insertion tasks | No official live board found | robosuite 1.4 / MuJoCo | Single-arm tabletop manipulation, benchmarked with a Franka Panda-style arm |
+| [LIBERO-Plus](#libero-plus) | Same task types as LIBERO; stresses camera, layout, language, lighting, background, noise, and initial-state robustness rather than adding new skills | [README leaderboard](https://github.com/sylvestf/LIBERO-plus#libero-plus-benchmark-leaderboard) | Same as LIBERO | Same as LIBERO |
+| [robosuite](#robosuite) | Pick/place/lift; stack; push; door; peg-in-hole; nut assembly; wiping/tool hanging; bimanual lift/transport/handover. No registered throw or cloth/rope tasks found | No canonical SOTA board | MuJoCo | 10 built-in arms / mobile / humanoid robots plus additional model packages |
+| [RLBench](#rlbench) | Broad: pick/place; sort/relational tasks; doors, drawers, cabinets, appliances; tools and wiping; peg/USB/charger insertion; push/slide/stack; pouring; rope straightening. Basketball/hockey only indirectly cover throwing | No official board found | CoppeliaSim through PyRep | Panda is the required benchmark arm; other examples include Sawyer, Jaco, Mico, and UR5 |
+| [unitree_rl_gym](#unitree_rl_gym) | Locomotion only: velocity, pose, terrain, and command following. Manipulation categories are out of scope | Not a benchmark or leaderboard | Isaac Gym training; MuJoCo sim-to-sim | Unitree Go2, G1, H1, H1_2 |
+| [ManiSkill](#maniskill) | Pick/place; push/pull/roll/stack; cabinet drawers and faucet/valve articulation; tools/drawing; peg/charger insertion; dexterous in-hand rotation; quadruped/humanoid/mobile manipulation. No verified current throw, cloth, or rope tasks | No central board found | SAPIEN | Broad single-arm, mobile-manipulation, hand, quadruped, and humanoid support |
+| [CALVIN](#calvin) | Long-horizon pick/place; push/slide/stack/rotate blocks; open/close drawer; sliding door; buttons, bulb, and LED. No verified tool, throw, cloth/rope, dexterous-hand, or insertion tasks | [CALVIN leaderboard](http://calvin.cs.uni-freiburg.de/) | PyBullet-based simulation with Tacto tactile sensing | 7-joint Panda-style tabletop arm and parallel gripper |
+| [ClevrSkills](#clevrskills) | Strong compositional reasoning: sort, classify, neighbor/order/swap/rearrange; pick/place/push/stack; rotate, balance scale, trace, throw and throw-sort; touch tasks. Vacuum grippers; no verified articulated, cloth/rope, or insertion tasks | No central board found | ManiSkill2 / SAPIEN | UFACTORY xArm 6 and Panda, both with vacuum grippers |
+| [MolmoSpaces](#molmospaces) | Pick; pick-and-place; next-to/color-conditioned placement; open/close articulated objects; navigation; packing and project-specific semantic tasks. Whether open/close covers doors versus drawers is not specified in the evaluated benchmark docs | [MolmoSpaces leaderboard](https://molmospaces.allen.ai/leaderboard) | MuJoCo benchmark runner; assets also support Isaac and ManiSkill workflows | Franka/DROID evaluation; Unitree G1 whole-body support |
 
 ### Choosing among them
 
@@ -29,6 +29,116 @@
 - **Compositional reasoning and procedural language:** use **ClevrSkills**.
 - **Open household scenes and generated assets:** use **MolmoSpaces**.
 - **Legged locomotion, not manipulation:** use **unitree_rl_gym**.
+
+## Task-coverage matrix
+
+This matrix describes **implemented benchmark tasks**, not everything the underlying physics engine
+could theoretically support. `✓` is explicit in a task registry or primary documentation, `~`
+means partial or an indirect match, `—` means not found in the checked task registry, and `N/A`
+means the category is outside the project's scope. `—` is **not proof that an unsupported task
+cannot be added**.
+
+| Skill / task family | LIBERO | LIBERO-Plus | robosuite | RLBench | unitree_rl_gym | ManiSkill3 | CALVIN | ClevrSkills | MolmoSpaces |
+|---|---|---|---|---|---|---|---|---|---|
+| Pick and place | ✓ | ✓ | ✓ | ✓ | N/A | ✓ | ✓ | ✓ | ✓ |
+| Tabletop sorting / relational reasoning | ~ | ~ | — | ~ | N/A | ~ | ~ | ✓ | ~ |
+| Open / close doors | ~ microwave only | ~ microwave only | ✓ | ✓ | N/A | — | ~ sliding door | — | ~ object unspecified |
+| Open / close drawers / cabinets | ✓ | ✓ | — | ✓ | N/A | ✓ drawer | ✓ drawer | — | ~ object unspecified |
+| Other articulated objects | ✓ stove/microwave | ✓ | ~ door | ✓ appliances, lids, taps, windows | N/A | ✓ faucets/valves | ✓ slider, switches | — | ✓ open/close |
+| Tool use | — | — | ✓ tool hang/wipe | ✓ scoop, nail, queue, sweep, wipe | N/A | ✓ pull/poke/draw | — | — | — |
+| Throw / projectile | — | — | — | ~ basketball/hockey | N/A | — | — | ✓ | — |
+| Cloth / fabric folding | — | — | — | — | N/A | — | — | — | — |
+| Rope / tying / straightening | — | — | — | ✓ straighten rope | N/A | — | — | — | — |
+| Dexterous in-hand manipulation | — | — | ~ hands, no task found | — | N/A | ✓ rotate object/insert flower | — | — | — |
+| Tactile / contact-rich observation | — | — | ~ contact control | ~ | N/A | ~ contact/task support | ✓ tactile observations | ~ `touch` task names | — |
+| Precision insertion / slots | — | — | ✓ peg/nut | ✓ square peg, USB, charger | N/A | ✓ peg, plug, kits, flower | — | — | — |
+| Push / slide / stack | ✓ | ✓ | ✓ stack | ✓ | N/A | ✓ | ✓ | ✓ | ~ not verified |
+| Locomotion / navigation | — | — | — | — | ✓ | ✓ | — | — | ✓ |
+| Pouring / wiping / cleaning | — | — | ✓ wipe | ✓ pour, wipe, water, sweep | N/A | — | — | — | — |
+| Bimanual manipulation | — | — | ✓ lift/transport/handover | ~ two-arm tasks may exist | N/A | ~ robot support, task-specific | — | — | ~ models exist, no main-board task |
+
+## Generalization-variation matrix
+
+Task support and generalization are different properties. A simulator may expose a randomization
+wrapper without a benchmark defining train/test splits that use it. In this table:
+
+- **E** = enforced by an official evaluation or held-out split;
+- **D** = documented in dataset/task construction;
+- **C** = configurable in the simulator/framework, but not a standard benchmark protocol;
+- **—** = not found in the checked primary documentation;
+- **N/A** = outside the project's scope.
+
+`—` does not prove that the variation is impossible; it means no primary-source benchmark protocol
+was found for it.
+
+| Variation axis | LIBERO | LIBERO-Plus | robosuite | RLBench | unitree_rl_gym | ManiSkill3 | CALVIN | ClevrSkills | MolmoSpaces |
+|---|---|---|---|---|---|---|---|---|---|
+| Object initial positions / poses | **E** fixed initial states per task | **E** object layout and robot-initial-state dimensions | **C** placement initializers/samplers | **D/C** task-specific variations | **D** initial-state and push randomization | **C** pose randomization and samplers | **E** train/test episode initial states | **E** unseen placements | **E** self-contained episode object poses |
+| Camera viewpoint / angle / FoV | — | **E** position, orientation, FoV | **C** camera configuration and randomization | **C** multiple cameras | N/A | **C** camera controls/domain randomization | — | — | **E** Pick-RandCam and randomized-camera configs |
+| Lighting | — | **E** lighting perturbations | **C** domain-randomization wrapper | **C** visual randomization | N/A | **C** rendering randomization | **E** visual environments A–D | **E** texture/visual splits | **D** varied scenes/kitchens; verify exact split |
+| Textures / colors / materials | — | **E** background textures | **C** domain-randomization wrapper | **C** texture randomization | N/A | **C** visual/color randomization | **E** environments A–D | **E** train/test texture splits | **D** documented asset variation |
+| Background / tabletop / room | — | **E** backgrounds and textures | **C** arenas and scene configuration | **D** fixed scenes by task, configurable | N/A | **C** scene builders/digital twins | **E** environments A–D and ABC→D | **E** unseen scenes | **E** procedural scenes and task episodes |
+| Distractor / confounding objects / clutter | — | **E** layout includes confounding objects | — | — | N/A | **D** clutter tasks, e.g. `PickClutterYCB` | — | — | **D** cluttered scenes |
+| Novel instances of a known object category | — | **D** additional object assets | — | **D** task variations may use size/color variants | N/A | **D** YCB/object sets | — | **E** unseen objects | **E/D** unseen-object claim; inspect exact benchmark |
+| Novel object categories for the same task | — | — | — | — | N/A | — | — | **E** held-out nouns/attributes and novel objects | — |
+| Language / instruction paraphrase | — | **E** LLM-rewritten instructions | N/A | **D** task descriptions/variations | N/A | — | **E** unseen-language evaluation | **D** compositional language prompts | **D/E** language varies; a fixed paraphrase split was not verified |
+| Scene / floor-plan / layout | **D** controlled task suites | **E** object-layout and background dimensions | **D/C** arenas and constructed scenes | **D** per-task scenes | **D** locomotion terrain | **C** scene builders and ReplicaCAD/digital twins | **E** ABC→D unseen environment | **E** unseen scenes | **E** procedural scene episodes |
+| Embodiment / robot transfer | — | — | **C** composable/swappable robots | **C** arm swapping; Panda required for comparable results | **D** separate Go2/G1/H1/H1_2 policies, not zero-shot transfer | **C** task-specific supported robots | — | **C** xArm6 and Panda task support | **C** many robot modules; evaluated board primarily Franka |
+| Sensor / image noise | — | **E** sensor-noise dimension | **C** render/camera randomization | **C** visual randomization | N/A | **C** configurable randomization | — | — | — |
+| Physics / dynamics randomization | — | — | **C** domain-randomization wrapper | **C** randomization configuration | **D** friction, added mass, pushes | **C** environment randomization utilities | — | — | — |
+
+### Generalization interpretation
+
+- **LIBERO** primarily generalizes across controlled task families—spatial, object, and goal
+  shifts—and lifelong learning order. It uses fixed task initial states and is not, by itself, a
+  visual-domain-randomization benchmark.
+- **LIBERO-Plus** is the strongest explicit robustness protocol in this list: it varies camera,
+  robot state, language, illumination, texture, sensor noise, and layout/confounders in the
+  evaluation itself. It does not intentionally add a new robot embodiment or a new task family.
+- **robosuite** offers broad randomization and robot composition, but those are capabilities the
+  experiment author must activate; it does not define one framework-wide train/test
+  generalization split.
+- **RLBench** varies scenarios by registered task and exposes variation APIs, visual
+  randomization, and few-shot task splits. A paper can therefore support task, visual, or few-shot
+  generalization, but these are not one interchangeable metric.
+- **unitree_rl_gym** randomizes locomotion dynamics and disturbances for training robustness, not
+  camera, object, language, or cross-embodiment manipulation.
+- **ManiSkill3** supplies randomization utilities, clutter, YCB instances, scenes, and many robot
+  models. Individual tasks decide which are used, so the benchmark/task config must name the held-out
+  factor.
+- **CALVIN** has a clear scene-style split: training on A/B/C and testing on D, plus long-horizon
+  unseen-language evaluation. It is one robot, tabletop scene, and task vocabulary.
+- **ClevrSkills** explicitly separates seen and unseen placements, objects, textures, attributes,
+  and scenes, making it the clearest compositional object/generalization suite in this group.
+- **MolmoSpaces** emphasizes generated/self-contained episodes, procedural scenes, unseen assets,
+  and randomized-camera picking. Do not generalize its Franka leaderboard result to G1 or other
+  repository robot modules.
+
+### Distinctive task examples
+
+- **LIBERO:** pick objects into named baskets; move bowls/plates/mugs; open drawers and put objects
+  inside; close cabinets; stove and microwave operations; spatial phrases such as left/right,
+  front/back, and compartment selection.
+- **LIBERO-Plus:** the same task vocabulary under camera, object-layout, initial-state, language,
+  illumination, background, and sensor-noise perturbations.
+- **robosuite:** `PickPlace`, `Stack`, `Door`, `ToolHang`, `Wipe`, `TwoArmPegInHole`,
+  `NutAssembly`, `TwoArmLift`, `TwoArmTransport`, and `TwoArmHandover`.
+- **RLBench:** drawers, doors, cupboards, refrigerator, microwave, oven, washing machine, jar,
+  window, laptop lid, toilet seat, tap, sorting shapes and colors, blocks/cups/chairs, puzzle and
+  board tasks, pouring, wiping, sweeping, watering plants, Jenga, screwdriver-like nail tasks,
+  USB/charger insertion, basketball, hockey, and straightening rope.
+- **ManiSkill3:** `PickCube`, `PickSingleYCB`, `PushCube`, `PushT`, `StackPyramid`, `TurnFaucet`,
+  `OpenCabinetDrawer`, `PegInsertionSide`, `PlugCharger`, `AssemblingKits`,
+  `RotateSingleObjectInHand`, `InsertFlower`, `PullCubeTool`, drawing, quadruped and humanoid
+  control, and mobile manipulation.
+- **CALVIN:** 34 named tabletop tasks including `open_drawer`, `close_drawer`, `move_slider`,
+  `place_in_slider`, `place_in_drawer`, pushing blocks, stacking/unstacking, rotating blocks,
+  toggling a light, and pressing an LED.
+- **ClevrSkills:** sort, neighbor, follow-order, swap, rearrange, balance-scale, trace, match-pose,
+  move-without-hitting, rotate, push, stack, throw, and throw-and-sort tasks across L0/L1/L2
+  compositional levels.
+- **MolmoSpaces:** close/open, Pick, PnP, PnP-next-to, PnP-color, camera-randomized and classic
+  picking variants, packing, block support, commonsense/semantic project tasks, and navigation.
 
 ## Benchmark details
 
