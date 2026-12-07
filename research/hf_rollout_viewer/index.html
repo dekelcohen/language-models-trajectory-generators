@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
 Static viewer for the private HF dataset RoboTrick/vlm_traj_rollouts (layout written by
-helpers/rollout_report.py: rollouts/<date>/<run>/{summary.md, vlm_traj.log, videos/*.mp4, *.png,
+helpers/rollout_report.py: rollouts/<date>/<run>/{summary.md, vlm_traj.log, full_logs/*.log, videos/*.mp4, *.png,
 s<k>_a<n>/*.png, perception/*.png}). Runs fully in the browser: sign in with HF (OAuth,
 read-repos scope) or paste a read token. Static Space because Gradio Spaces need a paid plan.
 -->
@@ -85,6 +85,19 @@ async function text(path) {
   return (await hub(`${HUB}/datasets/${REPO}/resolve/main/${path}`)).text();
 }
 
+async function downloadLog(key, file) {
+  const path = `rollouts/${key}/${file}`.split("/").map(encodeURIComponent).join("/");
+  const r = await hub(`${HUB}/datasets/${REPO}/resolve/main/${path}`);
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${key.split("/").pop()}_${file.split("/").pop()}`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 async function loadIndex() {
   $("runs").textContent = "Loading...";
   INDEX = {};
@@ -117,6 +130,10 @@ async function showRun(key, el) {
     $("runs").style.cursor = "";
   }
   const files = INDEX[key];
+  const downloads = [
+    ["full_logs/vlm_traj.log", "Download detailed trajectory log"],
+    ["full_logs/env_genesis.log", "Download detailed Genesis log"],
+  ].filter(([file]) => files.includes(file));
   const groups = ["overview", ...[...new Set(files.filter((f) => f.includes("/") && f.endsWith(".png")).map((f) => f.split("/")[0]))].sort()];
   const vids = files.filter((f) => f.endsWith(".mp4")).sort();
   const m = $("main");
@@ -153,13 +170,40 @@ async function showRun(key, el) {
       });
       return `<p>Group: <select id="gsel">${opts}</select> (overview, perception, s&lt;subtask&gt;_a&lt;attempt&gt;)</p><div id="gal" class="gal"></div>`;
     },
-    log: async () => files.includes("vlm_traj.log")
-      ? `<pre>${(await text(`rollouts/${key}/vlm_traj.log`)).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]))}</pre>` : "(no log)",
+    log: async () => {
+      const links = downloads.map(([, label], i) => `<button data-log-download="${i}">${label}</button>`).join(" ");
+      const status = links ? `<p>${links} <span role="status" id="log-download-status"></span></p>` : "";
+      const filtered = files.includes("vlm_traj.log")
+        ? `<pre>${(await text(`rollouts/${key}/vlm_traj.log`)).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]))}</pre>` : "(no log)";
+      return status + filtered;
+    },
   };
+  const panel = m.querySelector("#tab");
+  let tabRequest = 0;
   const open = async (t) => {
+    const request = ++tabRequest;
     m.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("sel", b.dataset.t === t));
-    $("tab").innerHTML = "Loading...";
-    try { $("tab").innerHTML = await tabs[t](); } catch (e) { $("tab").textContent = String(e); }
+    panel.innerHTML = "Loading...";
+    try {
+      const html = await tabs[t]();
+      if (request !== tabRequest || !panel.isConnected) return;
+      panel.innerHTML = html;
+      if (t === "log") panel.querySelectorAll("[data-log-download]").forEach((button) => {
+        button.onclick = async () => {
+          const status = panel.querySelector("#log-download-status");
+          button.disabled = true;
+          status.textContent = "Downloading...";
+          try {
+            await downloadLog(key, downloads[Number(button.dataset.logDownload)][0]);
+            status.textContent = "";
+          } catch (e) {
+            status.textContent = `Download failed: ${e.message}`;
+          } finally {
+            button.disabled = false;
+          }
+        };
+      });
+    } catch (e) { if (request === tabRequest) panel.textContent = String(e); }
   };
   m.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => open(b.dataset.t)));
   open("summary");

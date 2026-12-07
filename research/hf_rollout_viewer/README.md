@@ -14,6 +14,9 @@ hf_oauth_authorized_org: RoboTrick
 
 A static, browser-only viewer for the private dataset `RoboTrick/vlm_traj_rollouts`.
 It shows the summary, head and wrist videos, per-attempt images and the log.
+The Log tab keeps the filtered preview and shows authenticated download buttons when
+`full_logs/vlm_traj.log` or `full_logs/env_genesis.log` is available. These files cover
+the full run; sensitive content may be redacted.
 
 - No token needed. The page signs you in with your Hugging Face account (OAuth, `read-repos`) as soon as it opens. The first time, approve the app and keep the RoboTrick organization ticked. After that the redirect is silent, and the login lasts 30 days.
 - Only RoboTrick members can sign in. Pasting a read token is still available as a fallback.
