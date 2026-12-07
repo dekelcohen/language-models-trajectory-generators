@@ -66,10 +66,10 @@ mkdir -p images/trajectory
 
 The XMem steps (`mkdir XMem/saves` + downloading `XMem.pth`) are **optional** — see [XMem (Optional)](#xmem-optional).
 
-**LLM providers live in a separate repo.** The OpenRouter / Bedrock / Azure / Gemini / Copilot CLI clients, the message builder and the LLM cache are in [`llm_providers`](https://github.com/dekelcohen/llm_providers), checked out one level above the `Robotics` folder (e.g. `D:\NLP\llm_providers`). Code imports them as `from llm_providers.openrouter import call_openrouter`. `setup_env\setup_everytime.bat` adds it to `PYTHONPATH` and prints a red `ERROR` for any `PYTHONPATH` repo folder that is missing. Without the `.bat` file, use `pip install -e <path>\llm_providers` or add it to `PYTHONPATH` yourself.
+**LLM providers live in a separate repo.** The OpenRouter / Bedrock / Azure / Gemini / Copilot CLI clients, the message builder and the LLM cache are in [`llm_providers`](https://github.com/dekelcohen/llm_providers). `setup_env\setup_everytime.bat` looks for the checkout next to `Robotics` (e.g. `D:\NLP\llm_providers`), then under `NLP` on the same drive (e.g. `E:\NLP\llm_providers`). For a different location, set `NLP_HOME` to the checkout's parent directory before running the script. The script adds the checkout to `PYTHONPATH` and prints a red `ERROR` for any missing `PYTHONPATH` repo folder. Without the `.bat` file, use `pip install -e <path>\llm_providers` or add it to `PYTHONPATH` yourself.
 
 ```
-git clone https://github.com/dekelcohen/llm_providers.git   # next to the Robotics folder
+git clone https://github.com/dekelcohen/llm_providers.git
 ```
 
 Before running, set the API keys required by the providers you select on the command line — see [API Keys and Environment Variables](#api-keys-and-environment-variables).

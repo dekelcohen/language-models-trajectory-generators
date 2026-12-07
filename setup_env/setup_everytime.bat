@@ -49,11 +49,18 @@ echo Using ROBOTICS_HOME=%ROBOTICS_HOME%
 REM --- Navigate to project ---
 cd /d "%ROBOTICS_HOME%\VLM_Robotics\language-models-trajectory-generators"
 
-REM --- llm_providers repo lives one level above Robotics (e.g. D:\NLP\llm_providers) ---
-for %%I in ("%ROBOTICS_HOME%\..") do set NLP_HOME=%%~fI
+REM --- Find llm_providers beside Robotics or under NLP on the same drive ---
+if defined NLP_HOME if not exist "%NLP_HOME%\llm_providers\" set "NLP_HOME="
+if not defined NLP_HOME (
+    for %%I in ("%ROBOTICS_HOME%\..") do (
+        set "NLP_HOME=%%~fI"
+        if not exist "%%~fI\llm_providers\" if exist "%%~dI\NLP\llm_providers\" set "NLP_HOME=%%~dI\NLP"
+    )
+)
+echo Using NLP_HOME="%NLP_HOME%"
 
 REM --- robotic_perception + llm_providers repos py path ---
-set PYTHONPATH=%ROBOTICS_HOME%\VLM_Robotics\robotic_perception;%ROBOTICS_HOME%\VLM_Robotics\language-models-trajectory-generators;%NLP_HOME%\llm_providers
+for %%I in ("%NLP_HOME%\llm_providers") do set "PYTHONPATH=%ROBOTICS_HOME%\VLM_Robotics\robotic_perception;%ROBOTICS_HOME%\VLM_Robotics\language-models-trajectory-generators;%%~fI"
 
 REM --- Red ERROR for every PYTHONPATH repo folder that is missing ---
 for /F %%a in ('echo prompt $E ^| cmd') do set "ESC=%%a"
