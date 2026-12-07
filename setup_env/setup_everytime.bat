@@ -28,6 +28,9 @@ if errorlevel 1 (
 )
 echo Activated "%CONDA_PREFIX%"
 
+REM Repair a stale certificate path inherited from a moved Conda environment.
+if defined SSL_CERT_FILE if not exist "%SSL_CERT_FILE%" if exist "%CONDA_PREFIX%\Library\ssl\cacert.pem" set "SSL_CERT_FILE=%CONDA_PREFIX%\Library\ssl\cacert.pem"
+
 REM --- Use the local Genesis interpreter for the simulator subprocess ---
 if not defined GENESIS_PYTHON if not defined GENESIS_CONDA_ENV if exist "%PROJECT_HOME%\venvs\vlm_genesis\conda-meta\history" if exist "%PROJECT_HOME%\venvs\vlm_genesis\python.exe" set "GENESIS_PYTHON=%PROJECT_HOME%\venvs\vlm_genesis\python.exe"
 
