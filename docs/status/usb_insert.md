@@ -6,6 +6,33 @@ Skill: `prompts/skills/touch-guided-insertion/SKILL.md`. Controller: `touch/inse
 Door status: see [`open_door.md`](open_door.md) (door:hidden: PyBullet SUCCESS 2/2 on 2026-11-11;
 Genesis SUCCESS 1/1 on 2026-11-12, 71 deg, after the force-limited press / torsional friction fixes).
 
+## Sonnet follow-up (2026-12-07 to 2026-12-08): 1/2 seated
+
+Both runs used the planner, Genesis 1.3.3 on Windows CPU, `copilot-claude-sonnet-5.5` (medium),
+Terra for scene/wrist pointing and review, Moondream segmentation, and the same reference scene.
+The [historical Sonnet S3][usb-sonnet-s3] also used the planner and reached guarded insertion,
+but hit its wall-time cap.
+
+| Run | Logged time | Result |
+|---|---:|---|
+| [Sonnet 1][usb-sonnet-1] | 39 min | Pickup passed the first review in 78 s. Two port-finding subtasks failed while the plug stayed held. A later dispatch found a usable set of port candidates, called `insert_with_touch`, and returned `seated`. Reviewer and planner confirmed success; the rounded offline pose gives about 11 mm depth and near-zero lateral error. |
+| [Sonnet 2][usb-sonnet-2] | 70 min | Pickup passed review, but the 36.2 mm jaw width was consistent with a lengthwise grasp. The plug was lost during put-down/regrasp and was never recovered. The slip guard repeatedly detected closure on air. Offline poses put the plug far beyond reach; the exact cause of that displacement was not isolated. Five planner iterations ended without an insertion call or seating. |
+
+- **Comparison:** Sonnet achieved 2/2 pickups and 1/2 seats; the earlier Sol batch achieved 1/3
+  pickups and 0/3 seats. Sonnet reached further on this scene, but neither Sol configuration
+  matched: the Sol planner run used 1.4.5, and the Sol 1.3.3 run
+  bypassed the planner. A planner-on Sol rerun on 1.3.3 is needed to isolate the model.
+- **Next:** Check the grasp for insertion readiness before accepting pickup, using the observed plug
+  dimensions, wrist view and jaw width rather than a scene-specific target. If a regrasp loses the
+  part, require a fresh visual detection before trying another pick. Validate on perturbed scenes.
+- Both HF bundles have H.264 video, key images, filtered previews and downloadable detailed diagnostics
+  in the [Space Log tab](https://huggingface.co/spaces/RoboTrick/vlm_traj_rollouts_viewer). Full raw logs
+  remain local in each dated `outputs/` bundle.
+
+[usb-sonnet-s3]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-11-12/plug_usba_sonnet_s3_capped_during_insert
+[usb-sonnet-1]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-07/usb_genesis_g133_sonnet55_terra_planner_20261207_234358
+[usb-sonnet-2]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-08/usb_genesis_g133_sonnet55_terra_planner_2_20261208_002359
+
 ## Windows reproduction (2026-12-07): 0/3 seated
 
 Franka on Genesis CPU, reference USB-A scene. Policy: `copilot-gpt-6.2-sol` (medium).
