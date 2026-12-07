@@ -6,6 +6,41 @@ Skill: `prompts/skills/touch-guided-insertion/SKILL.md`. Controller: `touch/inse
 Door status: see [`open_door.md`](open_door.md) (door:hidden: PyBullet SUCCESS 2/2 on 2026-11-11;
 Genesis SUCCESS 1/1 on 2026-11-12, 71 deg, after the force-limited press / torsional friction fixes).
 
+## Windows reproduction (2026-12-07): 0/3 seated
+
+Franka on Genesis CPU, reference USB-A scene. Policy: `copilot-gpt-6.2-sol` (medium).
+Scene and wrist pointing: `copilot-gpt-6.1-terra` (low); reviewer: the same Terra model (medium).
+Moondream remained the segmentation provider. The no-planner runs were diagnostics, not equivalent
+repeats of the planner run.
+
+| Run | Genesis / planner | Logged time | Result |
+|---|---|---:|---|
+| [1: reference][usb-dec-1] | 1.4.5 / on | 16 min | Five planner dispatches, no pickup. The planner twice tried to move the fixed laptop to expose its cropped port. Segmentation merged plug and port, and wrist views did not reliably separate tip from housing. Only clearing/parking the arm passed review. |
+| [2: direct][usb-dec-2] | 1.4.5 / off | 15 min | Three failed reviews, no pickup. The only attempt to probe the plug hit the same `RigidLink.inertial_mass` exception on all three probes, before any force/contact result. |
+| [3: direct, 1.3.3][usb-dec-3] | 1.3.3 / off | 18 min | Guarded contact and pickup worked; all three reviews still failed. The plug was held at the end, but no insertion was attempted. |
+
+- **Simulator blocker:** `sim_adapter/genesis_adapter.py` reads `RigidLink.inertial_mass` and
+  `inertial_pos` for gravity compensation. The missing field in 1.4.5 breaks the torque probe,
+  not the physical contact. The local workaround was `genesis-world==1.3.3` with `quadrants==1.3.0`.
+  The same guarded approach then measured 3.3 N after 23.0 mm and returned a contact pose.
+- **Remaining blocker:** Run 3 lifted the plug on its first attempt, then ran out of time before
+  verifying the port. On retry, three opening candidates spanned 46.3 mm along the face and the
+  apparent top edge was below the estimated opening, so that edge was rejected. The last review
+  still had no evidence of tip-to-port alignment. This batch did not reproduce November's
+  in-grasp slip or partial seating: it stopped earlier.
+- **Offline evaluation only:** Runs 1 and 2 left the plug in its starting place. Run 3 ended at
+  about -131 mm signed depth and 193 mm lateral error, derived from the rounded final pose log.
+  The `Env state` lines in retry logs repeat the initial simulator handshake and are not end-state
+  measurements. No simulator object poses or metrics were used to guide the policy.
+- **Next:** Use a camera view change before asking to move a fixture; verify the face, opening and
+  held tip with closer RGB-D views and reject inconsistent candidates before commanding insertion.
+  Validate the same approach on perturbed scenes. H.264 head/wrist videos, per-attempt images and
+  filtered logs are in the linked Hugging Face bundles; complete logs are under `outputs/2026-12-07/`.
+
+[usb-dec-1]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-07/usb_genesis_gpt62sol_terra_reference_1
+[usb-dec-2]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-07/usb_genesis_gpt62sol_terra_noplan_2
+[usb-dec-3]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-07/usb_genesis_g133_gpt62sol_terra_noplan_3
+
 ## Status (2026-11-12): OPEN, about 1 seat per 3-4 LLM runs
 
 - **Pickup works** in every run since 2026-11-10 (except a Sonnet wrong-rotation pick, s1).
