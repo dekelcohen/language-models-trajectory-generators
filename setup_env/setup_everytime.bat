@@ -1,53 +1,39 @@
+@echo off
+title robot: vlm_traj
 REM create shortcut: cmd.exe /k "E:\Robotics\VLM_Robotics\language-models-trajectory-generators\setup_env\setup_everytime.bat"
 
-REM Try common install locations
+for %%I in ("%~dp0..") do set "PROJECT_HOME=%%~fI"
+for %%I in ("%PROJECT_HOME%\..\..") do set "ROBOTICS_HOME=%%~fI"
+
+REM --- Prefer the project-local Conda prefix; fall back to the named environment ---
+set "VLM_TRAJ_ENV=vlm_traj"
+if exist "%PROJECT_HOME%\venvs\vlm_traj\conda-meta\history" if exist "%PROJECT_HOME%\venvs\vlm_traj\python.exe" set "VLM_TRAJ_ENV=%PROJECT_HOME%\venvs\vlm_traj"
 if exist "%USERPROFILE%\miniconda3\Scripts\activate.bat" (
-    call "%USERPROFILE%\miniconda3\Scripts\activate.bat" vlm_traj
-    goto done
-)
-
-if exist "%LOCALAPPDATA%\miniconda3\Scripts\activate.bat" (
-    call "%LOCALAPPDATA%\miniconda3\Scripts\activate.bat" vlm_traj
-    goto done
-)
-
-REM Work PC
-if exist "C:\ProgramData\miniconda3\Scripts\activate.bat" (
-    call "C:\ProgramData\miniconda3\Scripts\activate.bat" vlm_traj
-    goto done
-)
-
-
-echo ERROR: Could not find a Conda installation.
-echo Tried USERPROFILE, LOCALAPPDATA
-exit /b 1
-
-:done
-echo Activated vlm_traj
-
-
-@echo off
-
-REM --- Detect ROBOTICS_HOME ---
-if exist "E:\Robotics\" (
-    set ROBOTICS_HOME=E:\Robotics
-) else if exist "D:\NLP\Robotics\" (
-    set ROBOTICS_HOME=D:\NLP\Robotics
+    call "%USERPROFILE%\miniconda3\Scripts\activate.bat" "%VLM_TRAJ_ENV%"
+) else if exist "%LOCALAPPDATA%\miniconda3\Scripts\activate.bat" (
+    call "%LOCALAPPDATA%\miniconda3\Scripts\activate.bat" "%VLM_TRAJ_ENV%"
+) else if exist "C:\ProgramData\miniconda3\Scripts\activate.bat" (
+    call "C:\ProgramData\miniconda3\Scripts\activate.bat" "%VLM_TRAJ_ENV%"
 ) else (
-    echo ERROR: Could not find Robotics folder.
-    echo Checked:
-    echo   E:\Robotics
-    echo   D:\NLP\Robotics
-    echo.
-    echo Please make sure one of these paths exists.
-    pause
+    where conda >nul 2>nul
+    if errorlevel 1 (
+        echo ERROR: Could not find a Conda installation.
+        exit /b 1
+    )
+    call conda activate "%VLM_TRAJ_ENV%"
+)
+if errorlevel 1 (
+    echo ERROR: Could not activate Conda environment "%VLM_TRAJ_ENV%".
     exit /b 1
 )
+echo Activated "%CONDA_PREFIX%"
 
-echo Using ROBOTICS_HOME=%ROBOTICS_HOME%
+REM --- Use the local Genesis interpreter for the simulator subprocess ---
+if not defined GENESIS_PYTHON if not defined GENESIS_CONDA_ENV if exist "%PROJECT_HOME%\venvs\vlm_genesis\conda-meta\history" if exist "%PROJECT_HOME%\venvs\vlm_genesis\python.exe" set "GENESIS_PYTHON=%PROJECT_HOME%\venvs\vlm_genesis\python.exe"
 
 REM --- Navigate to project ---
-cd /d "%ROBOTICS_HOME%\VLM_Robotics\language-models-trajectory-generators"
+echo Using ROBOTICS_HOME="%ROBOTICS_HOME%"
+cd /d "%PROJECT_HOME%"
 
 REM --- Find llm_providers beside Robotics or under NLP on the same drive ---
 if defined NLP_HOME if not exist "%NLP_HOME%\llm_providers\" set "NLP_HOME="
@@ -60,16 +46,13 @@ if not defined NLP_HOME (
 echo Using NLP_HOME="%NLP_HOME%"
 
 REM --- robotic_perception + llm_providers repos py path ---
-for %%I in ("%NLP_HOME%\llm_providers") do set "PYTHONPATH=%ROBOTICS_HOME%\VLM_Robotics\robotic_perception;%ROBOTICS_HOME%\VLM_Robotics\language-models-trajectory-generators;%%~fI"
+for %%I in ("%NLP_HOME%\llm_providers") do set "PYTHONPATH=%PROJECT_HOME%\..\robotic_perception;%PROJECT_HOME%;%%~fI"
 
 REM --- Red ERROR for every PYTHONPATH repo folder that is missing ---
 for /F %%a in ('echo prompt $E ^| cmd') do set "ESC=%%a"
 for %%P in ("%PYTHONPATH:;=" "%") do (
     if not exist "%%~P\" echo %ESC%[91mERROR: PYTHONPATH repo folder not found: %%~P%ESC%[0m
 )
-
-REM --- Activate conda environment ---
-call conda activate vlm_traj
 
 REM --- Optional git pull: ask only if the upstream branch has new commits ---
 echo.
@@ -91,6 +74,6 @@ echo.
 echo Git status:
 git status
 echo.
-echo copilot --add-dir "%ROBOTICS_HOME%\VLM_Robotics\robotic_perception"
+echo copilot --add-dir "%PROJECT_HOME%\..\robotic_perception"
 echo python main.py --task door -lm copilot-claude-opus-5.5 -r franka --sim pybullet --seg-provider moondream  --review-provider vlm:copilot-gpt-6.1-terra --delete-images --planner-perception-vlm copilot-gpt-6.1-terra --reasoning-effort medium
 echo Environment ready.

@@ -412,6 +412,12 @@ conda create -n vlm_genesis python=3.11 -y
 conda activate vlm_genesis
 pip install -r sim_envs/genesis/requirements.genesis.txt
 ```
+On Windows, `setup_env\setup_everytime.bat` prefers `venvs\vlm_traj` over the named
+`vlm_traj` Conda environment. It also uses `venvs\vlm_genesis\python.exe` for the
+simulator when present, unless `GENESIS_PYTHON` or `GENESIS_CONDA_ENV` is already set.
+To create a local prefix, use `conda create --prefix .\venvs\vlm_traj ...` or
+`conda create --prefix .\venvs\vlm_genesis python=3.11` from the repository root.
+
 `sim_envs/genesis/requirements.genesis.txt` pins Genesis's own dependencies (`genesis-world`),
 kept isolated from this repo's `requirements.txt` on purpose. Re-run the `pip install` after
 pulling changes to that file. To verify the install:
