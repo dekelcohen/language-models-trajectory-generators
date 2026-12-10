@@ -7,6 +7,35 @@ Current workflow and worked check examples: [Plug insertion: pickup, in-hand tip
 Door status: see [`open_door.md`](open_door.md) (door:hidden: PyBullet SUCCESS 2/2 on 2026-11-11;
 Genesis SUCCESS 1/1 on 2026-11-12, 71 deg, after the force-limited press / torsional friction fixes).
 
+## Resume on another machine
+
+- Branch: `tactile_plug_insert`. No rollout is running. `3c5504d` split pickup review from
+  insertion readiness; `8e72688` made oversized connector lifts advisory. The focused
+  grasp/review/scan/insertion suite passed 64 tests. Use only pixels, calibrated RGB-D,
+  and proprioception for policy; simulator object pose is offline evaluation only.
+- Current blocker: the latest two trials both got initial pickup approval and passed the
+  measured lift. Neither returned both a housing center and a distinct tip in the held
+  view. Start with replay or offline inspection of the saved wrist frames before paying
+  for more full rollouts. Check that the selected frame shows the connector and that
+  `include_held=True` was used. Try one additional useful angle if the tip is occluded.
+  Keep seating blocked on unresolved tip geometry; don't put down a stable pickup just
+  because the tip is missing.
+- Reproduction: Windows `vlm_traj` + `vlm_genesis`, Genesis 1.3.3 CPU / quadrants 1.3.0,
+  Franka, planner on, Moondream, reference USB-A scene. Use local AWS SSO for Bedrock and
+  existing Copilot login for Terra. The previous runner and spend ledgers were session-local,
+  not part of the checkout. The command below reproduces the policy settings, **not** the
+  external watchdog, spending caps, or HF packaging. Set those up before launching:
+  five-minute progress checks and a 20-minute hard wall cap were used per trial; the
+  last two-trial batch used 500 AIC max and a $4 Bedrock model ceiling inside a $5 AWS budget.
+
+  ```powershell
+  python main.py -r franka --sim genesis --task usb --touch --attempts 2 --max-planner-iter 2 -lm aws-eu.anthropic.claude-sonnet-5-5 --reasoning-effort medium --max-tokens 4096 --planner-perception-vlm copilot-gpt-6.1-terra --wrist-pointing-model copilot-gpt-6.1-terra --perception-reasoning-effort low --review-provider vlm:copilot-gpt-6.1-terra --no-llm-cache --images-root "outputs\usb_grasp_new" -c "Pick up the USB plug by its housing and leave it securely held with the tip exposed and localized for subsequent insertion. Do not locate the port or insert. Review whether the intended plug lifted and stayed held; report measured insertion readiness separately."
+  ```
+
+- [Dec 10 rollout artifacts on HF](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-10)
+  include videos and diagnostic summaries. Use the dataset link directly if Space sign-in
+  still fails. Raw local logs and provider ledgers are not in Git.
+
 ## Long-lift warning (2026-12-10): both pickups approved initially, 0/2 insertion-ready
 
 Repeated the grasp-only AWS Sonnet 5.5 medium / Terra setup twice. Connector verification
