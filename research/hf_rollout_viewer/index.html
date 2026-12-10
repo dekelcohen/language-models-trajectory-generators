@@ -34,13 +34,26 @@ read-repos scope) or paste a read token. Static Space because Gradio Spaces need
     <details style="margin-top:6px"><summary>or use a read token</summary>
       <input id="tok" type="password" size="16"> <button id="usetok">Use</button></details>
   </div>
-  <div id="runs">Not signed in.</div>
+  <div id="runs" role="status">Not signed in.</div>
 </div>
 <div id="main"><h2>VLM trajectory rollouts</h2><p>Pick a rollout on the left.</p></div>
 
 <script type="module">
-import { oauthLoginUrl, oauthHandleRedirectIfPresent } from "https://cdn.jsdelivr.net/npm/@huggingface/hub@1/+esm";
-import { marked } from "https://cdn.jsdelivr.net/npm/marked@12/+esm";
+const loginButton = document.getElementById("login");
+const status = document.getElementById("runs");
+loginButton.disabled = true;
+status.textContent = "Loading sign-in...";
+const [hf, markdown] = await Promise.all([
+  import("https://esm.sh/@huggingface/hub@1.1.2?bundle")
+    .catch(() => import("https://cdn.jsdelivr.net/npm/@huggingface/hub@1.1.2/+esm")),
+  import("https://esm.sh/marked@12.0.2?bundle")
+    .catch(() => import("https://cdn.jsdelivr.net/npm/marked@12.0.2/+esm")),
+]).catch(() => {
+  status.textContent = "Could not load the viewer libraries. Open the dataset directly or retry on a network that permits esm.sh or jsDelivr.";
+  throw new Error("Viewer library download failed");
+});
+const { oauthLoginUrl, oauthHandleRedirectIfPresent } = hf;
+const { marked } = markdown;
 
 const REPO = "RoboTrick/vlm_traj_rollouts";
 const ORG_ID = "6aefaaa5a3b27b2ab5e79233";          // RoboTrick (HfApi().whoami()["orgs"][...]["id"])
@@ -222,12 +235,21 @@ async function start(tok) {
 }
 
 const login = async () => {
-  sessionStorage.setItem("hf_auto_login", "1");   // one automatic redirect per tab (no loop on failure)
-  const url = await oauthLoginUrl({ scopes: window.huggingface?.variables?.OAUTH_SCOPES || "openid profile read-repos" });
-  window.location.href = url + "&orgIds=" + ORG_ID;     // ask for RoboTrick access on the consent page
+  loginButton.disabled = true;
+  status.textContent = "Opening Hugging Face sign-in...";
+  try {
+    sessionStorage.setItem("hf_auto_login", "1");   // one automatic redirect per tab (no loop on failure)
+    const url = await oauthLoginUrl({ scopes: window.huggingface?.variables?.OAUTH_SCOPES || "openid profile read-repos" });
+    window.location.href = url + "&orgIds=" + ORG_ID;     // ask for RoboTrick access on the consent page
+  } catch {
+    status.textContent = "Could not start Hugging Face sign-in. Open the Space directly and try again.";
+    loginButton.disabled = false;
+  }
 };
 $("usetok").onclick = () => { const t = $("tok").value.trim(); sessionStorage.setItem("hf_tok", t); start(t); };
-$("login").onclick = login;
+loginButton.onclick = login;
+loginButton.disabled = false;
+status.textContent = "Not signed in.";
 try {
   const oauth = await oauthHandleRedirectIfPresent();
   if (oauth) {
