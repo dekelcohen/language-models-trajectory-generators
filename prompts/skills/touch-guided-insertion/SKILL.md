@@ -31,8 +31,8 @@ metadata:
    Call `check_grasp(g, for_insertion=True)` after closing. `ok=False` means don't lift;
    a `warning` means reassess the image and measured closure rather than blindly regrasping.
    Make a straight 2-3 cm test lift from closure before carrying farther. This is a
-   measurement step, not the full lift to a carry pose. A first lift over 6 cm fails the
-   verifier for a small plug, and another short move does not reset the closure reference.
+   measurement step, not the full lift to a carry pose. A first lift over 6 cm for a small
+   plug is a warning, not a rejection if hold and the latest tip observations are valid.
    Use one fresh capture with `include_held=True` to
    locate housing center and tip separately. Call:
    ```python

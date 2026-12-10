@@ -128,7 +128,8 @@ def verify_follow(plan, at_close, now, observed_center, observed_feature=None, *
     travel = _point(now["eef_pos"]) - _point(at_close["eef_pos"])
     if np.linalg.norm(travel) < (.009 if for_insertion else 3 * tol):
         return {"ok": False, "reason": "test_motion_too_small"}
-    if np.linalg.norm(travel) > max(.06, 2 * plan["span_m"]):
+    oversized = np.linalg.norm(travel) > max(.06, 2 * plan["span_m"])
+    if oversized and not for_insertion:
         return {"ok": False, "reason": "test_motion_too_large"}
     close_yaw, carry_yaw = at_close.get("rotation"), now.get("rotation")
     if (close_yaw is None) != (carry_yaw is None) or (
@@ -141,9 +142,12 @@ def verify_follow(plan, at_close, now, observed_center, observed_feature=None, *
         if abs(np.dot(q0, q1)) < math.cos(math.radians(5)):
             return {"ok": False, "reason": "test_motion_rotated"}
     if for_insertion:
-        return {"ok": True, "reason": "measured_test_motion", "jaw_width_m": float(now["gripper_width"]),
-                "carry_rotation": carry_yaw,
-                **insertion_tip_pose(now, observed_center, observed_feature, plan["span_m"], tol)}
+        result = {"ok": True, "reason": "measured_test_motion", "jaw_width_m": float(now["gripper_width"]),
+                  "carry_rotation": carry_yaw,
+                  **insertion_tip_pose(now, observed_center, observed_feature, plan["span_m"], tol)}
+        if oversized:
+            result["warning"] = "test_motion_too_large"
+        return result
     if observed_center is None:
         return {"ok": False, "reason": "need_visual_confirmation"}
     center = _point(observed_center)

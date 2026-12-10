@@ -7,6 +7,22 @@ Current workflow and worked check examples: [Plug insertion: pickup, in-hand tip
 Door status: see [`open_door.md`](open_door.md) (door:hidden: PyBullet SUCCESS 2/2 on 2026-11-11;
 Genesis SUCCESS 1/1 on 2026-11-12, 71 deg, after the force-limited press / torsional friction fixes).
 
+## Long-lift warning (2026-12-10): both pickups approved initially, 0/2 insertion-ready
+
+Repeated the grasp-only AWS Sonnet 5.5 medium / Terra setup twice. Connector verification
+now warns on a lift beyond its preferred range instead of rejecting an otherwise valid
+hold. The unit test covers an 80 mm lift with and without excessive jaw-gap drift.
+
+Both runs passed the measured test motion and an initial pickup review. Neither resolved
+both housing and tip in a fresh held view (`need_housing_and_tip`), including a retry in
+run 1. Thus neither met both criteria, and no seating ran. Run 2 stopped when the next
+request's worst-case reservation would exceed the $4 AWS model allowance. Five-minute
+watchdog checks did not detect a hang. Total: 22.34 Terra AIC and $1.82 estimated AWS model
+charges, excluding guardrails and taxes.
+
+[Trial 1](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-10/usb_grasp_aws_sonnet55_terra_long_lift_01) ·
+[Trial 2](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-10/usb_grasp_aws_sonnet55_terra_long_lift_02)
+
 ## Split pickup gate (2026-12-10): 2/3 saw pickup approval, 0/3 insertion-ready
 
 Three grasp-only runs on the reference USB-A scene: Genesis 1.3.3 CPU, Franka, planner on,

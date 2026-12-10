@@ -85,3 +85,18 @@ def test_connector_can_resolve_tip_after_measured_pickup_without_matching_pre_li
     result = api.verify_grasp(None, center, [.224, .4, .073], for_insertion=True)
     assert result["tip_status"] == "ready"
     assert api.get_grasp_info()["verified"]["feature_offset_hand"] == pytest.approx([0, -.024, 0])
+
+
+def test_long_connector_lift_can_resolve_tip_but_does_not_override_gap_drift():
+    plan = _plan()
+    now = _state(pos=(.2, .4, .133))
+    center, feature = [.2, .4, .133], [.224, .4, .133]
+    assert verify_follow(plan, _state(), now, center, feature)["reason"] == "test_motion_too_large"
+
+    result = verify_follow(plan, _state(), now, center, feature, for_insertion=True)
+    assert result["ok"] and result["tip_status"] == "ready"
+    assert result["warning"] == "test_motion_too_large"
+
+    now["gripper_width"] = .012
+    result = verify_follow(plan, _state(), now, center, feature, for_insertion=True)
+    assert not result["ok"] and result["reason"] == "jaw_gap_changed"
