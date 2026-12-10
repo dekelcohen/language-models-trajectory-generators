@@ -1,0 +1,66 @@
+import math
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import numpy as np
+import pytest
+
+from api import API
+from touch.grasp_check import check_closure, plan_grasp, verify_follow
+
+
+def _plan():
+    return plan_grasp([[.2, .392, .053], [.2, .408, .053]], feature=[.224, .4, .053],
+                      section_height_m=.008, feature_clearance_m=.010)
+
+
+def _state(pos=(.2, .4, .053), width=.0158, yaw=math.pi / 2):
+    return dict(eef_pos=list(pos), gripper_holding=True, gripper_width=width, rotation=yaw)
+
+
+def test_pickup_check_rejects_lengthwise_grasp_and_bad_settling():
+    plan = _plan()
+    assert check_closure(plan, _state(), touched_top_z=.057)["ok"]
+    assert check_closure(plan, _state(width=.0362, yaw=0))["reason"] == "jaw_gap_mismatch"
+    assert check_closure(plan, _state(yaw=0))["reason"] == "closing_axis_mismatch"
+    assert check_closure(plan, _state(pos=(.2, .4, .048)), touched_top_z=.057)["reason"] == "grasp_height_mismatch"
+    plan["feature"] = [.208, .4, .053]
+    assert check_closure(plan, _state())["reason"] == "feature_not_clear"
+
+
+def test_held_feature_requires_new_visual_evidence_and_stable_gap():
+    plan = _plan()
+    moved = _state(pos=(.2, .4, .073))
+    center, feature = [.2, .4, .073], [.224, .4, .073]
+    assert verify_follow(plan, _state(), moved, plan["center"])["reason"] == "object_did_not_follow"
+    assert verify_follow(plan, _state(), moved, center)["reason"] == "need_feature_confirmation"
+    result = verify_follow(plan, _state(), moved, center, feature)
+    assert result["feature_offset_hand"] == pytest.approx([0, -.024, 0])
+    moved["gripper_width"] = .008
+    assert verify_follow(plan, _state(), moved, center, feature)["reason"] == "jaw_gap_changed"
+
+
+def test_tilted_handle_can_use_measured_closing_axis():
+    plan = plan_grasp([[.25, .6, .39], [.25, .6, .41]])
+    contact = _state(pos=(.25, .6, .4), width=.020, yaw=None)
+    now = {**contact, "eef_pos": [.23, .6, .4]}
+    assert check_closure(plan, contact, closing_axis=[0, 0, 1])["ok"]
+    assert verify_follow(plan, contact, now, now["eef_pos"])["ok"]
+
+
+def test_api_keeps_verified_handoff_across_subtasks_and_invalidates_on_release():
+    api = API.__new__(API)
+    api.logger = Mock()
+    api.trajectory_step = 11
+    api.main_connection = Mock()
+    api.main_connection.recv.return_value = _state()
+    api._last_top_touch = {"z": .057, "xy": [.2, .4]}
+    api._record_grasp()
+    api.get_robot_state = Mock(return_value=_state(pos=(.2, .4, .073)))
+    assert api.verify_grasp(_plan(), [.2, .4, .073], [.224, .4, .073])["ok"]
+    api.task = SimpleNamespace()
+    info = api.get_grasp_info()
+    assert info["verified"]["grasp_id"] == 1
+    assert np.isclose(info["touched_top_z"], .057)
+    api.open_gripper()
+    assert api.get_grasp_info() is None

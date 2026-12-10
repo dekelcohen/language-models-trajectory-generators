@@ -7,7 +7,8 @@ import tempfile
 import numpy as np
 import common_utils
 from tracking import monitors as tracking_monitors
-from config import OK, PROGRESS, WARNING, FAIL, ENDC
+from touch.grasp_check import plan_grasp
+from config import OK, PROGRESS, WARNING, FAIL, ENDC, FINGER_PAD_HALF_WIDTH
 
 
 def _touch_recovery():
@@ -20,6 +21,12 @@ def _face_normal_from_touches(p1, p2, outward_hint):
     n = face_normal_from_touches(p1, p2, outward_hint)
     print(f"face_normal_from_touches: {n}")
     return n
+
+
+def _plan_grasp(jaw_points, *, require_feature_clearance=False, **kwargs):
+    if require_feature_clearance:
+        kwargs.setdefault("feature_clearance_m", FINGER_PAD_HALF_WIDTH)
+    return plan_grasp(jaw_points, **kwargs)
 
 
 def _estimate_opening(logger):
@@ -62,11 +69,17 @@ def get_exec_locals(api, logger):
         "pour_pose": common_utils.pour_pose,
         # Force-feedback insertion of a held part; documented only by the touch skill.
         "insert_with_touch": api.insert_with_touch,
+        "scan_opening": api.scan_opening,
+        "seat_scanned_opening": api.seat_scanned_opening,
         # Force-guarded move (stop on contact); documented by the touch skills.
         "move_until_contact": api.move_until_contact,
         "get_grasp_info": api.get_grasp_info,
+        "plan_grasp": _plan_grasp,
+        "check_grasp": api.check_grasp,
+        "verify_grasp": api.verify_grasp,
         # Wrist-camera pointing -> 3D candidates; documented only by the touch skill.
         "locate_with_wrist_camera": api.locate_with_wrist_camera,
+        "focus_wrist_camera": api.focus_wrist_camera,
         # Robust aggregation of those candidates (median height, outlier rejection); touch skill.
         "estimate_opening": _estimate_opening(logger),
         # Force-feedback pull / open of a grasped handle; documented only by the touch-pull skill.

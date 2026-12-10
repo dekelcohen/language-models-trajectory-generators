@@ -43,7 +43,8 @@ class PlannerAPI:
     def execute_subtasks(self, subtasks):
         """Run ONLY the NEXT (first) subtask, then STOP and return control.
 
-        `subtasks` is a list of dicts: {"prompt": str, "max_attempts": int}. Only the
+        `subtasks` is a list of dicts: {"prompt": str, "max_attempts": int,
+        "require_insertion_grasp": bool (optional)}. Only the
         FIRST subtask is executed; the rest are returned as `remaining`. After this
         returns, the planner loop re-runs scene perception on the (possibly changed)
         world state and re-invokes the planner, so the planner can reevaluate before
@@ -89,8 +90,9 @@ class PlannerAPI:
         remaining = subtasks[idx + 1:]
 
         self.logger.info(PROGRESS + f"[planner] execute_subtasks[{idx}] (max_attempts={max_attempts}) prompt={prompt!r}" + ENDC)
+        grasp_options = {"require_insertion_grasp": True} if st.get("require_insertion_grasp") is True else {}
         result = self._execute_task(self.ctx, prompt, max_attempts=max_attempts,
-                                    scene_analysis=self.scene_analysis)
+                                    scene_analysis=self.scene_analysis, **grasp_options)
         summary = result.as_summary_dict()
         self.subtask_results.append({"prompt": prompt, "max_attempts": max_attempts, "result": summary})
 

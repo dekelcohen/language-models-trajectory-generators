@@ -19,6 +19,7 @@ from prompts.success_detection_prompt import SUCCESS_DETECTION_PROMPT
 from config import OK, PROGRESS, FAIL, ENDC, WARNING
 from config import CAPTURE_IMAGES, ADD_BOUNDING_CUBES, ADD_TRAJECTORY_POINTS, EXECUTE_TRAJECTORY, OPEN_GRIPPER, CLOSE_GRIPPER, TASK_COMPLETED, RESET_EEF, VISUALIZE_GRASP_POSE, VISUALIZE_BOUNDING_BOX, CLEAR_GRASP_MARKERS, TOUCH_INSERT
 from helpers.image_utils import list_file_paths
+from providers.pointing.coordinates import point_to_pixels
 from task_state import TaskState
 
 def create_trajectory_videos(logger, start_idx=0):
@@ -157,6 +158,8 @@ class API:
         self.head_camera_orientation_q = head_camera_orientation_q
         self.wrist_camera_position = wrist_camera_position
         self.wrist_camera_orientation_q = wrist_camera_orientation_q
+        self._wrist_capture_step = self.trajectory_step
+        self._wrist_frame_id = getattr(self, "_wrist_frame_id", 0) + 1
 
         return self._load_head_image_and_depth()
 
@@ -563,7 +566,7 @@ class API:
             except Exception as e:
                 self.logger.info(PROGRESS + f"Warning: failed to save segmentation mask [{i}] ({label}): {e}" + ENDC)
 
-    def locate_with_wrist_camera(self, description, max_points=4):
+    def locate_with_wrist_camera(self, description, max_points=4, *, capture=True, include_held=False, zoom=1.):
         """Point at ``description`` in the wrist-camera image and return 3D world candidates.
 
         For small features the head camera cannot resolve (a USB port on a side face): the
@@ -573,7 +576,15 @@ class API:
         entries without valid depth are dropped. Uses only camera images (Sim2Real safe).
         """
         from llm_providers.model_registry import get_model_info
-        self._capture_head_image_and_depth()
+        from touch.wrist_focus import crop_box, full_frame_pixel
+
+        if not 1 <= zoom <= 4:
+            raise ValueError("wrist crop zoom must be between 1 and 4")
+        if capture:
+            self._capture_head_image_and_depth()
+        elif getattr(self, "_wrist_capture_step", None) != self.trajectory_step:
+            print("locate_with_wrist_camera: no current wrist capture; capture after moving.")
+            return []
         wrist_info = (self.cam_info or {}).get("wrist") if isinstance(self.cam_info, dict) else None
         if self.wrist_camera_position is None or not wrist_info or wrist_info.get("viewMatrix") is None:
             print("locate_with_wrist_camera: no calibrated wrist camera in this environment.")
@@ -592,6 +603,14 @@ class API:
         stem = os.path.join(config.images_folder, f"wrist_locate_{safe}_{self.trajectory_step}_{self.task.wrist_locate_count}")
         image_path = stem + ".png"
         rgb.save(image_path)
+        input_path = image_path
+        crop = None
+        if zoom > 1:
+            focus = getattr(self, "_wrist_focus", None)
+            center = focus[1] if focus is not None and focus[0] == self._wrist_frame_id else (width / 2, height / 2)
+            crop = crop_box(rgb.size, center, zoom)
+            input_path = stem + "_crop.png"
+            rgb.crop(crop).resize(rgb.size, Image.Resampling.BICUBIC).save(input_path)
         try:
             # Sidecar for offline pointing benchmarks (research/touch/pointing_bench.py): depth + camera pose.
             np.savez_compressed(stem + "_cam.npz", depth=depth,
@@ -610,12 +629,12 @@ class API:
         try:
             if use_molmo:
                 from providers.pointing.molmo_remote import point_with_molmo, url_from_model
-                pts = point_with_molmo(image_path, description, max_points, url=url_from_model(model))
+                pts = point_with_molmo(input_path, description, max_points, url=url_from_model(model))
                 text = json.dumps([{"point": p, "label": description} for p in pts])
             else:
                 from helpers.perception_scene_analysis import perception_effort
                 messages = models.call_llm_cached(
-                    self.main_connection, self.client, model, prompt, [], role="user", image_paths=[image_path],
+                    self.main_connection, self.client, model, prompt, [], role="user", image_paths=[input_path],
                     options={"max_tokens": self.args.max_tokens, "reasoning_effort": perception_effort(self.args),
                              "cache": self.llm_cache, "conversation_key": "wrist_locate"},
                 )
@@ -637,11 +656,14 @@ class API:
             p = item.get("point") if isinstance(item, dict) else None
             if not isinstance(p, (list, tuple)) or len(p) < 2:
                 continue
-            if coords_key == "yx_norm_1000":
-                from features_markers.bbox_providers.gemini_bbox_provider import denormalize_yx_point_to_xy_pixels
-                u, v = denormalize_yx_point_to_xy_pixels(p, width, height)
-            else:
-                u, v = float(p[0]), float(p[1])
+            try:
+                u, v = point_to_pixels(p, coords_key, width, height)
+            except (TypeError, ValueError):
+                continue
+            if not (0 <= u < width and 0 <= v < height):
+                continue
+            if crop is not None:
+                u, v = full_frame_pixel((u, v), crop, rgb.size)
             ui, vi = int(round(u)), int(round(v))
             if not (0 <= ui < width and 0 <= vi < height):
                 continue
@@ -658,7 +680,7 @@ class API:
         # A held object sits at a fixed spot in the wrist image (around the fingertips); the VLM often
         # points at it instead of the target behind it (plug p6/p7: every straight-on view hit the held
         # plug, ~1.6 cm below the port). Drop hits on the projected fingertip centre while holding.
-        state = self.get_robot_state() if results else {}
+        state = self.get_robot_state() if results and not include_held else {}
         if state.get("gripper_holding") and state.get("eef_pos") is not None:
             tip_px = utils.project_3d_world_pos_to_2d_pixel(
                 self.wrist_camera_position, self.wrist_camera_orientation_q, "wrist", (width, height),
@@ -689,9 +711,248 @@ class API:
             print(f"  {i + 1}. {r['label']}: {r['position']}")
         return results
 
+    def focus_wrist_camera(self, approximate_target, clearance_z, *, stand_off=.14, bearing=None):
+        """Hover near a coarse world point, then center the calibrated wrist view without contact.
+
+        ``clearance_z`` is an observed clear transit height above nearby obstacles; ``stand_off``
+        is the minimum fingertip height over the approximate point. Use ``bearing`` (world XY
+        angle from target to viewpoint, radians) for an oblique look around an occluder. The
+        returned pixel is a crop center, not evidence that the object itself was visible.
+        """
+        from sim_adapter.transforms import ee_euler_from_approach, quat_from_euler
+        from touch.device_scan import transit_waypoints
+        from touch.wrist_focus import centering_shift
+
+        target = np.asarray(approximate_target, float)
+        if (target.shape != (3,) or not np.isfinite(target).all() or not np.isfinite(clearance_z)
+                or not .08 <= stand_off <= .30 or clearance_z < target[2] + stand_off
+                or (bearing is not None and not np.isfinite(bearing))):
+            raise ValueError("need a finite target and a clear transit height above the wrist stand-off")
+        self._wrist_focus = None
+        state = self.get_robot_state()
+        start = self._eef_pose(state)
+        base = state.get("base_pos")
+        if start is None or base is None or not state.get("gripper_open"):
+            return {"outcome": "open_hand_or_calibration_required"}
+        yaw = state.get("rotation")
+        euler = list(common_utils.pose_euler([0., 0., 0., yaw if yaw is not None else 0.]))
+        hover_xyz = target + [0., 0., stand_off]
+        if bearing is not None:
+            tilt = math.radians(30)
+            hover_xyz[:2] += stand_off * math.tan(tilt) * np.array([math.cos(bearing), math.sin(bearing)])
+            current = quat_from_euler(start[3:])
+            choices = (ee_euler_from_approach(tilt, bearing + math.pi, roll) for roll in (0., math.pi))
+            euler = list(max(choices, key=lambda a: abs(np.dot(current, quat_from_euler(a)))))
+        hover = hover_xyz.tolist() + euler
+
+        def move(pose):
+            return (np.linalg.norm(np.subtract(pose[:2], base[:2])) <= .78
+                    and self._move_scan_eef(pose, require_verified=False))
+
+        for waypoint in transit_waypoints(start, hover, clearance_z):
+            if not move(waypoint):
+                return {"outcome": "view_stalled"}
+        for attempt in range(2):
+            self._capture_head_image_and_depth()
+            info = (self.cam_info or {}).get("wrist") or {}
+            cam_pos, cam_q = self.wrist_camera_position, self.wrist_camera_orientation_q
+            if cam_pos is None or info.get("viewMatrix") is None:
+                return {"outcome": "wrist_unavailable"}
+            with Image.open(config.rgb_image_wrist_path) as rgb:
+                w, h = rgb.size
+            _, _, projection, matrix = utils.get_intrinsics_extrinsics(h, "wrist", cam_pos, cam_q, self.cam_info)
+            if projection is None:
+                return {"outcome": "wrist_unavailable"}
+            delta = centering_shift(matrix, target)
+            if delta is None:
+                return {"outcome": "target_behind_camera"}
+            px = utils.project_3d_world_pos_to_2d_pixel(cam_pos, cam_q, "wrist", (w, h), target, self.cam_info)
+            if .32 * w <= px[0] <= .68 * w and .32 * h <= px[1] <= .68 * h:
+                self._wrist_focus = (self._wrist_frame_id, px)
+                return {"outcome": "centered", "pixel": px}
+            actual = self._eef_pose(self.get_robot_state())
+            if attempt or actual is None or np.linalg.norm(delta) > stand_off:
+                break
+            corrected = np.asarray(actual[:3]) + delta
+            corrected[2] = max(corrected[2], target[2] + stand_off)
+            # Do not translate laterally at the low viewing height into an unseen obstacle.
+            elevated = max(clearance_z, actual[2], corrected[2])
+            route = transit_waypoints(actual, corrected.tolist() + euler, elevated)
+            if not all(move(waypoint) for waypoint in route):
+                return {"outcome": "view_stalled"}
+        if 0 <= px[0] < w and 0 <= px[1] < h:
+            self._wrist_focus = (self._wrist_frame_id, px)
+            return {"outcome": "in_frame", "pixel": px}
+        return {"outcome": "target_out_of_frame"}
+
+    def _scan_cloud(self, device_base):
+        from touch.door_plane import depth_to_world
+
+        rgb, depth = self._capture_head_image_and_depth()
+        predictions, _, _ = get_segmentation_output(
+            rgb, self.langsam_model, [device_base], self.task.segmentation_count,
+            provider=self.args.seg_provider)
+        self.task.segmentation_count += 1
+        masks = [np.asarray(m, dtype=bool).squeeze()
+                 for m in utils.get_segmentation_mask(predictions, config.segmentation_threshold)]
+        masks = [m for m in masks if m.shape == depth.shape and m.any() and not m.all()]
+        if len(masks) != 1:
+            return None
+        mask = masks[0]
+        robot = self._load_head_robot_mask()
+        if robot is not None and robot.shape == mask.shape:
+            mask = mask & ~robot.astype(bool)
+        else:
+            robot = None
+        args = (depth, self.head_camera_position, self.head_camera_orientation_q, self.cam_info)
+        return (depth_to_world(*args, robot_mask=~mask),
+                depth_to_world(*args, stride=4, robot_mask=robot), mask)
+
+    def _scan_pose(self):
+        if not (self.get_grasp_info() or {}).get("verified"):
+            return None
+        return self._eef_pose(self.get_robot_state())
+
+    @staticmethod
+    def _eef_pose(state):
+        if state.get("eef_pos") is None or state.get("eef_euler") is None:
+            return None
+        return state["eef_pos"] + state["eef_euler"]
+
+    def _move_scan_eef(self, waypoint, *, require_verified=True):
+        from sim_adapter.transforms import approach_axis_from_euler, quat_from_euler
+
+        read_pose = self._scan_pose if require_verified else lambda: self._eef_pose(self.get_robot_state())
+        start = read_pose()
+        if start is None:
+            return False
+        traj = self.generate_linear_trajectory("guarded scan transit", start, waypoint, num_points=5)
+        # The route uses measured link poses. Convert to the trajectory command frame after slerp.
+        depth_offset = (config.gripper_depth_offset_sawyer if self.args.robot == "sawyer"
+                        else config.gripper_depth_offset_franka)
+        commands = []
+        for p in traj.points:
+            offset = depth_offset * np.asarray(approach_axis_from_euler(p[3:]))
+            commands.append((np.asarray(p[:3]) - offset).tolist() + list(p[3:]))
+        motion = self.execute_trajectory(common_utils.Trajectory(commands, traj.desc),
+                                         max_speed=config.CLOSED_GRIPPER_MAX_SPEED,
+                                         max_rot_speed=config.CLOSED_GRIPPER_MAX_ROT_SPEED)
+        end = read_pose()
+        if end is None or not motion or not motion.get("reached") or motion.get("guard"):
+            return False
+        rotation_match = abs(np.dot(quat_from_euler(end[3:]), quat_from_euler(waypoint[3:])))
+        return np.linalg.norm(np.subtract(end[:3], waypoint[:3])) <= .015 and rotation_match >= math.cos(math.radians(5))
+
+    def _observe_opening(self, view, side, description):
+        self._capture_head_image_and_depth()
+        cam_pos, cam_q = self.wrist_camera_position, self.wrist_camera_orientation_q
+        info = (self.cam_info or {}).get("wrist") or {}
+        if cam_pos is None or info.get("viewMatrix") is None:
+            return None
+        target = np.asarray(view["target"])
+        if (np.asarray(cam_pos) - target) @ np.asarray(side["normal"]) <= 0:
+            return None
+        depth_path = os.path.splitext(config.depth_image_wrist_path)[0] + ".npy"
+        if not os.path.exists(depth_path):
+            return None
+        depth = np.load(depth_path)
+        h, w = depth.shape
+        _, _, proj, view_matrix = utils.get_intrinsics_extrinsics(h, "wrist", cam_pos, cam_q, self.cam_info)
+        if proj is None:
+            return None
+        tangent = np.asarray(side["tangent"])
+        visible = False
+        for p in (target, target + .25 * side["length"] * tangent, target - .25 * side["length"] * tangent):
+            clip = proj @ view_matrix @ np.r_[p, 1.]
+            if clip[3] <= 0 or np.any(abs(clip[:3] / clip[3]) >= .95):
+                continue
+            u, v = utils.project_3d_world_pos_to_2d_pixel(cam_pos, cam_q, "wrist", (w, h), p, self.cam_info)
+            z, _ = utils.sample_surface_depth(depth, u, v)
+            if z is None:
+                continue
+            surface = np.asarray(utils.get_world_point_world_frame(
+                cam_pos, cam_q, "wrist", (w, h), [u, v, z], cam_info=self.cam_info)).reshape(-1)[:3]
+            if np.linalg.norm(surface - p) <= .03:
+                visible = True
+                break
+        if not visible:
+            return None
+        hits = self.locate_with_wrist_camera(description, capture=False)
+        return {"camera_pos": list(cam_pos), "hits": hits}
+
+    def scan_opening(self, device_base, description, opening_width, wall_budget_s=100.):
+        """Scan measured reachable sides once per fixed device/port request, across subtasks."""
+        from copy import deepcopy
+        from touch.device_scan import estimate_footprint
+        from touch.port_scan import scan_port
+
+        if not (0 < opening_width < .15 and 0 < wall_budget_s <= 120):
+            raise ValueError("use a positive opening width (metres) and a scan budget of at most 120 s")
+        if not hasattr(self, "_opening_scans"):
+            self._opening_scans = {}
+        key = (device_base.strip().casefold(), description.strip().casefold(), float(opening_width))
+        if key in self._opening_scans:
+            return deepcopy(self._opening_scans[key])
+        deadline = time.monotonic() + wall_budget_s
+        start = self._scan_pose()
+        base = self.get_robot_state().get("base_pos") if start is not None else None
+        if base is None:
+            return {"outcome": "grasp_or_calibration_unavailable"}
+        cloud = self._scan_cloud(device_base)
+        if cloud is None:
+            return {"outcome": "device_not_segmented"}
+        points, obstacles, mask = cloud
+        footprint = estimate_footprint(points)
+        if not footprint["ok"]:
+            return {"outcome": "footprint_unavailable", "reason": footprint["reason"]}
+        h, w = mask.shape
+        for side in footprint["sides"].values():
+            for xy in side["endpoints"]:
+                px = utils.project_3d_world_pos_to_2d_pixel(
+                    self.head_camera_position, self.head_camera_orientation_q, "head", (w, h),
+                    np.r_[xy, footprint["z_top"]], self.cam_info)
+                if not px or not (4 < px[0] < w - 5 and 4 < px[1] < h - 5):
+                    side["confirmed"] = False
+        scan = scan_port(footprint, obstacles, base, self._scan_pose, self._move_scan_eef,
+                         lambda view, side: self._observe_opening(view, side, description),
+                         opening_width, deadline)
+        if scan["outcome"] != "grasp_unavailable":
+            self._opening_scans[key] = scan
+        self.logger.info(PROGRESS + f"[port scan] {scan}" + ENDC)
+        print(f"scan_opening: {scan}")
+        return deepcopy(scan)
+
+    def seat_scanned_opening(self, scan, insert_depth, opening_width, wall_budget_s=100.):
+        """Use a confirmed scan and live verified grasp for one bounded seating attempt."""
+        from touch.seat_opening import seat_opening
+
+        if not (0 < insert_depth < .15 and 0 < opening_width < .15 and 0 < wall_budget_s <= 120):
+            raise ValueError("use positive connector dimensions (metres) and an insertion budget of at most 120 s")
+        known = any(width == opening_width and result == scan
+                    for (_, _, width), result in getattr(self, "_opening_scans", {}).items())
+        if not known or scan["outcome"] != "confirmed":
+            return {"outcome": "opening_unconfirmed"}
+        grasp = (self.get_grasp_info() or {}).get("verified") or {}
+        if not grasp.get("feature_direction_hand"):
+            return {"outcome": "grasp_unavailable"}
+        token = (tuple(scan["opening"]["position"]), grasp["grasp_id"])
+        if not hasattr(self, "_seat_attempts"):
+            self._seat_attempts = set()
+        if token in self._seat_attempts:
+            return {"outcome": "already_attempted"}
+        self._seat_attempts.add(token)
+        result = seat_opening(
+            scan, grasp, insert_depth, config.FINGER_PAD_HALF_WIDTH, self._scan_pose,
+            self._move_scan_eef, self.move_until_contact,
+            lambda axis, **kw: self.insert_with_touch(axis, opening_width=opening_width, **kw),
+            time.monotonic() + wall_budget_s)
+        self.logger.info(PROGRESS + f"[seat scanned opening] {result.get('outcome')}" + ENDC)
+        print(f"seat_scanned_opening: {result.get('outcome')}")
+        return result
+
     def insert_with_touch(self, axis, tool_length=0.025, max_s=20.0, grip_force=20.0, tool_offset=None,
                           search_radius=None, search_line=None, search_half=0.02, search_cross=None,
-                          insert_force=None, opening_width=None):
+                          insert_force=None, opening_width=None, *, wall_budget_s=None):
         """Push the held part along world ``axis`` into a hole/port, guided by force feedback.
 
         Start with the part's tip a few mm in front of the opening, aligned by vision. The robot
@@ -704,7 +965,9 @@ class API:
         it when the opening's height is known but its position along the face is uncertain (> 3 mm).
         ``search_cross`` (m, default 0.0008): half-width of the band ACROSS the line covered by those
         passes; widen it (e.g. 0.002) when the height is uncertain by more than ~1 mm (slower: time
-        grows with the number of passes). ``max_s`` is extended to fit the sweep. Before reporting
+        grows with the number of passes). ``max_s`` is extended to fit the sweep unless
+        ``wall_budget_s`` is supplied, in which case both the requested controller time and the
+        optional elapsed wall time are capped. Before reporting
         'seated', the hand is pushed 2 mm sideways: a seated part can't move, while a part that slid in the
         grasp can, which gives 'slipped'. Returns a dict with
         ``outcome`` ('seated' | 'jammed' | 'search_exhausted' | 'no_contact' | 'slipped' | 'over_force' |
@@ -745,15 +1008,23 @@ class API:
             cols = (c.max_edge_cycles * (2 * round(c.col_half / c.col_pitch) + 1)
                     + c.max_guess_cycles * (2 * round(c.guess_col_half / c.col_pitch) + 1))
             local = cols * (2 * c.cross_half + c.col_pitch)
-            max_s = max(float(max_s), (travel + local) / c.spiral_speed + 10.0)
+            if wall_budget_s is None:
+                max_s = max(float(max_s), (travel + local) / c.spiral_speed + 10.0)
         spec = {"axis": a.tolist(), "tool_offset": off.tolist(),
                 "max_s": float(max_s), "grip_force": float(grip_force)}
+        if wall_budget_s is not None:
+            if not np.isfinite(wall_budget_s) or wall_budget_s <= 0:
+                return {"outcome": "timeout"}
+            spec["wall_deadline"] = time.monotonic() + float(wall_budget_s)
         if cfg:
             spec["config"] = cfg
         self.logger.info(PROGRESS + f"[touch] insert_with_touch {spec}" + ENDC)
+        self._wrist_capture_step = None
         self.main_connection.send([TOUCH_INSERT, spec])
         msg, res = self.main_connection.recv()
         self.logger.info(msg)
+        if res.get("outcome") == "slipped":
+            self._invalidate_grasp()
         for ev in res.get("events", []):
             self.logger.info(PROGRESS + f"[touch]   {ev}" + ENDC)
         summary = {k: v for k, v in res.items() if k != "events"}
@@ -770,7 +1041,8 @@ class API:
         self._budget_tick("insert_with_touch")
         return res
 
-    def move_until_contact(self, direction, max_travel=0.03, force=4.0, speed=0.01, grip_force=20.0, max_s=10.0):
+    def move_until_contact(self, direction, max_travel=0.03, force=4.0, speed=0.01, grip_force=20.0, max_s=10.0,
+                           *, wall_budget_s=None):
         """Guarded move: move the hand along world ``direction`` until a contact force is felt.
 
         Force-feedback primitive (impedance control + the measured external force). The hand advances
@@ -792,6 +1064,11 @@ class API:
         spec = {"mode": "contact", "axis": d.tolist(), "tool_offset": [0.0, 0.0, 0.0], "max_s": float(max_s),
                 "grip_force": float(grip_force),
                 "guarded": {"max_travel": float(max_travel), "f_contact": float(force), "speed": float(speed)}}
+        if wall_budget_s is not None:
+            if not np.isfinite(wall_budget_s) or wall_budget_s <= 0:
+                return {"outcome": "timeout"}
+            spec["wall_deadline"] = time.monotonic() + float(wall_budget_s)
+        self._wrist_capture_step = None
         self.logger.info(PROGRESS + f"[touch] move_until_contact {spec}" + ENDC)
         self.main_connection.send([TOUCH_INSERT, spec])
         msg, res = self.main_connection.recv()
@@ -818,7 +1095,7 @@ class API:
         'gripper_holding' (closed but stalled on an object), 'rotation' (measured top-down hand yaw, same
         convention as a pose's 4th value; None if the hand is tilted)}. Values are None when not reported."""
         state = {"eef_pos": None, "gripper_open": None, "gripper_width": None, "gripper_holding": None,
-                 "rotation": None}
+                 "rotation": None, "eef_euler": None, "base_pos": None}
         try:
             self.main_connection.send([config.GET_ROBOT_STATE, {}])
             resp = self.main_connection.recv() or {}
@@ -921,6 +1198,7 @@ class API:
             self.main_connection.send([ADD_TRAJECTORY_POINTS, _preview, "random", False])
 
         self.logger.info(PROGRESS + "Executing generated trajectory..." + ENDC)
+        self._wrist_capture_step = None
         self.main_connection.send([EXECUTE_TRAJECTORY, trajectory])
         tracking_abort = None
         grasp_slip = None
@@ -956,6 +1234,7 @@ class API:
         if tracking_abort is not None:
             self._handle_tracking_abort(tracking_abort)
         if grasp_slip is not None:
+            self._invalidate_grasp()
             if grasp_slip.get("on_trip") == "return":
                 text = self.grasp_slip_feedback(grasp_slip)
                 print(f"[guard] {text}")
@@ -1523,14 +1802,17 @@ class API:
             ])
         return Trajectory(traj, desc)
     def open_gripper(self):
+        self._wrist_capture_step = None
 
         self.logger.info(PROGRESS + "Opening gripper..." + ENDC)
         self.main_connection.send([OPEN_GRIPPER])
         self._gripper_closed = False
+        self._invalidate_grasp()
 
 
 
     def close_gripper(self):
+        self._wrist_capture_step = None
 
         self.logger.info(PROGRESS + "Closing gripper..." + ENDC)
         self.main_connection.send([CLOSE_GRIPPER])
@@ -1541,20 +1823,64 @@ class API:
     def _record_grasp(self):
         """Remember where the hand closed (+ a closed-hand top touch of the part just before) so a
         LATER subtask can recover the in-hand height of the part (get_grasp_info)."""
+        self._invalidate_grasp()
+        top = getattr(self, "_last_top_touch", None)
+        self._last_top_touch = None
+        self._grasp_id = getattr(self, "_grasp_id", 0) + 1
         try:
             self.main_connection.send([config.GET_ROBOT_STATE, {}])
-            eef = (self.main_connection.recv() or {}).get("eef_pos")
+            state = self.main_connection.recv() or {}
+            eef = state.get("eef_pos")
         except Exception:
             return
         if eef is None:
             return
+        self._grasp_robot_state = state
         eef = [round(float(v), 4) for v in eef]
-        top = getattr(self, "_last_top_touch", None)
         near = top is not None and np.linalg.norm(np.subtract(top["xy"], eef[:2])) < 0.03
         self.grasp_info = {"grasp_eef_pos": eef, "touched_top_z": top["z"] if near else None}
         if near:
             self.grasp_info["grasp_depth_below_top"] = round(top["z"] - eef[2], 4)
         self.logger.info(PROGRESS + f"[grasp] recorded {self.grasp_info}" + ENDC)
+
+    def _invalidate_grasp(self):
+        self.grasp_info = None
+        self._grasp_robot_state = None
+        self._verified_grasp = None
+
+    def check_grasp(self, plan, *, closing_axis=None):
+        """Check measured closure against an observed cross-section before the test lift/pull."""
+        from touch.grasp_check import check_closure
+
+        info = getattr(self, "grasp_info", None) or {}
+        state = getattr(self, "_grasp_robot_state", None) or {}
+        if closing_axis is None and state.get("eef_euler") is not None:
+            from sim_adapter.transforms import matrix_from_euler
+            closing_axis = np.asarray(matrix_from_euler(state["eef_euler"])).reshape(3, 3)[:, 1]
+        result = check_closure(plan, state,
+                               info.get("touched_top_z"), closing_axis=closing_axis)
+        print(f"check_grasp: {result}")
+        return result
+
+    def verify_grasp(self, plan, observed_center=None, observed_feature=None, *, closing_axis=None):
+        """Verify and record the grasp after a short, nearly straight lift or pull."""
+        from touch.grasp_check import verify_follow
+
+        self._verified_grasp = None
+        result = self.check_grasp(plan, closing_axis=closing_axis)
+        if result["ok"]:
+            state = self.get_robot_state()
+            result = verify_follow(plan, self._grasp_robot_state, state, observed_center, observed_feature)
+            if result["ok"]:
+                self._verified_grasp = {**result, "grasp_id": self._grasp_id,
+                                        "observed_span_m": plan["span_m"],
+                                        "uncertainty_m": plan["uncertainty_m"],
+                                        "section_height_m": plan["section_height_m"],
+                                        "verified_at_step": self.trajectory_step}
+            elif result["reason"] in ("hold_lost", "jaw_gap_changed"):
+                self._invalidate_grasp()
+        print(f"verify_grasp: {result}")
+        return result
 
     def get_grasp_info(self):
         """Measured facts about the current grasp, kept across subtasks: ``grasp_eef_pos`` (fingertip
@@ -1564,6 +1890,18 @@ class API:
         after closing). None if nothing recorded.
         In-hand height of the part centre = touched_top_z - part height / 2 - grasp_eef_pos[2]."""
         info = getattr(self, "grasp_info", None)
+        verified = getattr(self, "_verified_grasp", None)
+        if info and verified:
+            width = self.get_robot_state()
+            if not width.get("gripper_holding") or width.get("gripper_width") is None or (
+                not np.isfinite(width["gripper_width"]) or
+                abs(width["gripper_width"] - verified["jaw_width_m"]) > verified["uncertainty_m"]
+            ):
+                self._invalidate_grasp()
+                info = None
+            else:
+                from copy import deepcopy
+                info = {**info, "verified": deepcopy(verified)}
         print(f"get_grasp_info: {info}")
         return info
 
@@ -1968,12 +2306,32 @@ class API:
         else:
             self.task.failed_task = True
 
-    def task_completed(self):        
+    def task_completed(self, *, _forced=False):
+        is_replay = bool(self.args.replay_log)
+        missing_grasp = False
+        if self.task.require_insertion_grasp and not is_replay:
+            verified = (self.get_grasp_info() or {}).get("verified", {})
+            missing_grasp = not (verified.get("feature_direction_hand") and verified.get("feature_offset_hand"))
+        if missing_grasp:
+            reason = "Pickup is not complete: no live verified grasp with an observed insertion tip."
+            recovery = ("Use the short test lift and fresh wrist observations of the housing center "
+                        "and tip with verify_grasp. A jaw stall or check_grasp alone is not verification.")
+            self.logger.info(WARNING + reason + ENDC)
+            if not _forced:
+                print(f"{reason} {recovery}")
+                return
+
         self.task.review_clips = create_trajectory_videos(self.logger, self.task.start_attempt_trajectory_step)
         
         self.task.attempt_number += 1
         max_attempts = self.task.max_attempts or self.args.attempts
-        is_replay = bool(self.args.replay_log)
+        if missing_grasp:
+            self.task.review_reason = reason
+            self.task.review_improvement_steps = [recovery]
+            self.task.review_succeeded = False
+            self.task.completed_task = self.task.attempt_number >= max_attempts
+            self.task.failed_task = not self.task.completed_task
+            return
 
         # Guard: task_completed() claimed while the robot never moved during this attempt
         # (no new trajectory steps). This happens when generated code blocks were not

@@ -618,6 +618,7 @@ scene_analysis_image_path = images_folder + "/scene_analysis_head_{step}.png"
 # ModelInfo.pointing_coords_format (see llm_providers.model_registry).
 affordance_coords_format_by_key = {
     "yx_norm_1000": "The points are in [y, x] format normalized to 0-1000",
+    "xy_norm_1000": "The points are in [x, y] format normalized to 0-1000 over the entire image, with (0, 0) at top left and (1000, 1000) at bottom right",
     "xy_pixels": "The points are in [x, y] pixel coordinates",
 }
 

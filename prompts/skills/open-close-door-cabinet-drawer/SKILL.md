@@ -12,6 +12,10 @@ metadata:
 
 # Opening doors, cabinets and drawers
 
+For manual grasps where the handle can rotate or slip in the jaws, use `verify-precision-grasp`:
+observe the handle cross-section, check the measured closure, then verify vision follows a short
+guarded pull. This does not replace the door controller or infer hinge geometry.
+
 Articulated openings fail for two different reasons: a **bad grasp on the handle** (the arm
 never really holds it) or a **bad opening direction** (it holds the handle and pulls the
 wrong way). Everything below is organised so you can tell those apart.

@@ -49,6 +49,7 @@ class TaskState:
         self.review_reason = ""
         self.review_improvement_steps = ""
         self.accepted_without_review = False
+        self.require_insertion_grasp = False
         # Measured pull bookkeeping (helpers.pull_proprio): pull directions of earlier
         # attempts whose held part did not move, and the direction hint for the next retry.
         self.failed_pull_dirs = []

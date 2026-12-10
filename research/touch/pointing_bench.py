@@ -31,10 +31,11 @@ import models  # noqa: E402
 import utils  # noqa: E402
 from llm_providers.model_registry import get_model_info  # noqa: E402
 from api import wrist_locate_prompt  # noqa: E402
+from providers.pointing.coordinates import point_to_pixels  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("views")
-ap.add_argument("--models", nargs="+", required=True, help="model[:effort] ... (gpu-molmo[:url] supported)")
+ap.add_argument("--models", nargs="+", required=True, help="model[:effort] ... (also gpu-molmo[:url] or qwen4:<host>:<port>)")
 ap.add_argument("--max-calls", type=int, default=50, help="new (uncached) calls per model")
 ap.add_argument("--hit-mm", type=float, default=5.0)
 ap.add_argument("--max-points", type=int, default=4)
@@ -90,18 +91,11 @@ def ask(model, effort, image_path, desc, w, h):
     return (items if isinstance(items, list) else [items]), key
 
 
-def to_px(p, key, w, h):
-    if key == "yx_norm_1000":
-        from features_markers.bbox_providers.gemini_bbox_provider import denormalize_yx_point_to_xy_pixels
-        return denormalize_yx_point_to_xy_pixels(p, w, h)
-    return float(p[0]), float(p[1])
-
-
 views = [(rec, *load(rec)) for rec in truth]
 print(f"{len(views)} views, port visible in {sum(v[-1] for v in views)}")
 rows = []
 for spec in args.models:
-    model, _, effort = spec.partition(":") if not spec.startswith("gpu-molmo") else (spec, "", "")
+    model, _, effort = spec.partition(":") if not spec.startswith(("gpu-molmo", "qwen4:")) else (spec, "", "")
     effort = effort or None
     cache_path = os.path.join(args.views, f"answers_{re.sub(r'[^A-Za-z0-9.-]+', '_', model)}_{effort}.json")
     cache = json.load(open(cache_path)) if os.path.exists(cache_path) else {}
@@ -131,7 +125,11 @@ for spec in args.models:
         if not pts or a["key"] is None:
             empty += 1
             continue
-        u, v = to_px(pts[0], a["key"], w, h)
+        try:
+            u, v = point_to_pixels(pts[0], a["key"], w, h)
+        except (TypeError, ValueError):
+            empty += 1
+            continue
         px_err.append(float(np.hypot(u - tpx[0], v - tpx[1])))
         wp = lift(cam, u, v) if 0 <= u < w and 0 <= v < h else None
         e = float(np.linalg.norm(wp - port) * 1000) if wp is not None else float("inf")

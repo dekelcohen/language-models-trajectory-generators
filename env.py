@@ -640,7 +640,8 @@ def _touch_insert(sim, env, robot, spec, logger):
             axis=spec["axis"], tool_offset=spec.get("tool_offset", (0.0, 0.0, 0.0)),
             grip_force=float(spec.get("grip_force", 20.0)), max_s=float(spec.get("max_s", 20.0)),
             cfg=cfg, log=lambda m: logger.info(PROGRESS + m + ENDC), controller=controller,
-            on_phase=None if controller is not None else _on_phase)
+            on_phase=None if controller is not None else _on_phase,
+            wall_deadline=spec.get("wall_deadline"))
         robot.step_env_and_record(env, force_record=True)
         if controller is not None:
             ok = res.get("outcome") == "contact"
@@ -1163,15 +1164,17 @@ def run_simulation_environment(args, env_connection, logger, sim=None):
                 env_connection_message = OK + "Finished re-homing end-effector!" + ENDC
                 env_connection.send([env_connection_message])
             elif env_connection_received[0] == GET_ROBOT_STATE:
+                eef_euler = None
                 try:
-                    _eef_pos, _ = sim.get_link_pose(robot.id, robot.ee_index)
+                    _eef_pos, orientation = sim.get_link_pose(robot.id, robot.ee_index)
                     eef_pos = list(map(float, _eef_pos))
+                    eef_euler = list(map(float, sim.euler_from_quat(orientation)))
                 except Exception:
                     eef_pos = list(map(float, config.ee_start_position))
                 try:
                     # gripper_open lets the next (sub)task prompt state the real gripper
                     # state instead of assuming "open" while an object is still held.
-                    reply = {"eef_pos": eef_pos, "gripper_open": bool(robot.gripper_open),
+                    reply = {"eef_pos": eef_pos, "eef_euler": eef_euler, "gripper_open": bool(robot.gripper_open),
                              **_gripper_proprio(sim, robot)}
                     try:
                         # The arm's mount point (URDF placement, not the base link's inertial

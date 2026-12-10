@@ -55,6 +55,17 @@ def test_aligned_plug_seats_without_search():
     assert not any("drop" in e[2] for e in res["events"])
 
 
+def test_wall_deadline_stops_commands_even_when_sim_time_is_still_available(monkeypatch):
+    port = MockPort()
+    ctrl = SpiralInsertController([1., 0., 0.], InsertConfig())
+    ticks = iter([1., 3.])
+    monkeypatch.setattr("time.monotonic", lambda: next(ticks))
+    result = run_reactive(ctrl, port.read, port.send, port.advance, max_s=30., wall_deadline=2.)
+    assert result["outcome"] == "timeout"
+    assert result["ticks"] == 1
+    assert result["events"][-1][-1] == "wall_timeout"
+
+
 @pytest.mark.parametrize("hole", [(0.0012, 0.0), (-0.0008, 0.0009)])
 def test_spiral_finds_offset_opening(hole):
     res, port = _run(MockPort(hole=hole))

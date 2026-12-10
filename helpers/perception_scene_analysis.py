@@ -22,6 +22,7 @@ import config
 import models
 from config import OK, PROGRESS, WARNING, ENDC
 from llm_providers.model_registry import get_model_info
+from providers.pointing.coordinates import point_to_pixels
 
 
 def perception_effort(args):
@@ -113,7 +114,7 @@ def _process_affordance_points(ctx, command, analysis_text, points, captured_fre
     if not points or ctx.api is None:
         return analysis_text
 
-    is_y_x_nrm_1000_coords = get_model_info(args.planner_perception_vlm).pointing_coords_format == "yx_norm_1000"
+    coords_key = get_model_info(args.planner_perception_vlm).pointing_coords_format
     try:
         rgb = Image.open(config.rgb_image_head_path)
         width, height = rgb.size
@@ -126,15 +127,13 @@ def _process_affordance_points(ctx, command, analysis_text, points, captured_fre
         p = item.get("point") or item.get("pt")
         if not p or not isinstance(p, (list, tuple)) or len(p) < 2:
             continue
+        if coords_key != "xy_pixels" and width is None:
+            continue
+        try:
+            points_xy.append(list(point_to_pixels(p, coords_key, width, height)))
+        except (TypeError, ValueError):
+            continue
         labels.append(item.get("label") or item.get("name") or str(command))
-        if is_y_x_nrm_1000_coords:
-            if width is None:
-                continue
-            from features_markers.bbox_providers.gemini_bbox_provider import denormalize_yx_point_to_xy_pixels
-            points_xy.append(denormalize_yx_point_to_xy_pixels(p, width, height))
-        else:
-            # VLMs using "xy_pixels" format return [x, y] pixel coordinates directly.
-            points_xy.append([float(p[0]), float(p[1])])
 
     if not points_xy:
         return analysis_text
@@ -152,7 +151,8 @@ def _process_affordance_points(ctx, command, analysis_text, points, captured_fre
         "points_3d": [None if wp is None else list(np.array(wp).flatten()) for wp in world_points],
     })
 
-    lines = ["AFFORDANCE POINTS (target-object grasp affordances, 3D world coords, best-first):"]
+    lines = ["AFFORDANCE POINTS (head-camera world coordinates, best-first; "
+             "'coarse wrist target' points are for framing a close-up, not closing the jaws):"]
     for i, wp in enumerate(world_points):
         label = labels[i] if i < len(labels) else object_name
         if wp is None:

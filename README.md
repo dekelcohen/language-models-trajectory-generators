@@ -266,6 +266,12 @@ Using `--seg-provider langsam` runs locally and needs no key.
 
 **GitHub Copilot CLI (no API key).** Any model prefixed with `copilot-` — e.g. `-lm copilot-claude-opus-5`, `--review-provider vlm:copilot-gpt-5.4` — is served by the locally installed [`copilot` CLI](https://docs.github.com/copilot/how-tos/copilot-cli) using your existing `copilot` login, so no environment variable is needed (set `COPILOT_CLI_PATH` only if `copilot` is not on `PATH`). The suffix is passed straight to `copilot --model`, and `--reasoning-effort` maps to `--effort`; `--max-tokens` has no CLI equivalent and is ignored. Because the CLI takes a single prompt rather than a messages array, the conversation is replayed into a `copilot` session (`--session-id` / `--resume`) and images are attached as files (`--attachment`); see `llm_providers/copilot_cli.py`. Video is not supported on this path, so reviewers fall back to key frames.
 
+**Local Qwen4 (no API key).** Use `-lm qwen4:127.0.0.1:18081` for planning or
+`--planner-perception-vlm qwen4:127.0.0.1:18081` for scene perception. To also
+override a task's wrist-pointing default, set `--wrist-pointing-model` to the
+same value. The shared `llm_providers` checkout must include `local_qwen4.py`.
+Use a trusted local server or an SSH-forwarded port.
+
 Keys are read from the process environment; `main.py` calls `load_dotenv()` on startup, so the simplest option is a local `.env` file in the project root:
 ```
 # .env  — placeholders only, never commit real keys

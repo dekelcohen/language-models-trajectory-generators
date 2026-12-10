@@ -71,13 +71,13 @@ def build_arg_parser():
     parser = argparse.ArgumentParser(description="Main Program.")
 
     lm = parser.add_argument_group("language model")
-    lm.add_argument("-lm", "--language_model", default=None, help=f"select language model (e.g. copilot-claude-opus-5.5 / copilot-gpt-6-astra via the local `copilot` CLI, azure-gpt-5, or-google/gemini-2.5-flash). Default: {DEFAULT_LM}, or the per-task default {TASK_DEFAULT_LM}")
+    lm.add_argument("-lm", "--language_model", default=None, help=f"select language model (e.g. copilot-claude-opus-5.5 / copilot-gpt-6-astra via the local `copilot` CLI, azure-gpt-5, or-google/gemini-2.5-flash, qwen4:<host>:<port>). Default: {DEFAULT_LM}, or the per-task default {TASK_DEFAULT_LM}")
     lm.add_argument("--lm-images", action=argparse.BooleanOptionalAction, default=True, help="pass images to LLM prompts (default: True, use --no-lm-images to disable)")
     lm.add_argument("--max-tokens", type=int, default=60000, help="max completion tokens for LLM responses")
     lm.add_argument("--reasoning-effort", type=str, default=None, choices=["xhigh", "high", "medium", "low", "minimal", "none"], help="reasoning effort for reasoning models (OpenRouter, Gemini)")
     lm.add_argument("--perception-reasoning-effort", dest="perception_reasoning_effort", type=str, default="low", choices=["xhigh", "high", "medium", "low", "minimal", "none", "inherit"], help="reasoning effort of the perception VLM calls (scene analysis before planner calls, wrist-camera pointing). Default: low (latency); 'inherit' = --reasoning-effort. The reviewer keeps --reasoning-effort")
     lm.add_argument("--llm-cache", dest="llm_cache_enabled", action=argparse.BooleanOptionalAction, default=True, help="cache LLM responses on disk (default: True, use --no-llm-cache to disable)")
-    lm.add_argument("--planner-perception-vlm", dest="planner_perception_vlm", default="copilot-gpt-6.1-terra", help="VLM used for scene perception/vision analysis run before every planner LLM call; its text answer is injected into the planner prompt.")
+    lm.add_argument("--planner-perception-vlm", dest="planner_perception_vlm", default="copilot-gpt-6.1-terra", help="VLM used for scene perception before each planner call (e.g. qwen4:<host>:<port>); its answer is injected into the planner prompt.")
     lm.add_argument("--wrist-pointing-model", dest="wrist_pointing_model", default=None, help="model for locate_with_wrist_camera pointing only (default: --planner-perception-vlm). 'gpu-molmo' = MolmoPoint on gpu_server ($GPU_SERVER_MOLMO_URL, default tcp://127.0.0.1:8786), or 'gpu-molmo:<url>'")
     lm.add_argument("--review-provider", default="vlm:copilot-gpt-6.1-terra", help="review provider for success verification: 'vlm' (uses main model), 'vlm:<model>' (e.g. vlm:or-openai/gpt-5.5), or 'xmem'")
 

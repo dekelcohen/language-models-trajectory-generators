@@ -383,16 +383,23 @@ class SpiralInsertController:
 
 def run_reactive(controller, read_state: Callable[[], TouchState], send_command: Callable[[InsertCommand], None],
                  advance: Callable[[float], None], max_s: float = 15.0, period_s: float = 0.02,
-                 on_tick: Optional[Callable[[TouchState, InsertCommand], None]] = None) -> dict:
+                 on_tick: Optional[Callable[[TouchState, InsertCommand], None]] = None,
+                 wall_deadline: Optional[float] = None) -> dict:
     """Closed loop at ``period_s``: read -> controller.step -> send, until done or ``max_s``.
 
     ``advance(period_s)`` steps the simulator (or sleeps on a real robot while the 1 kHz
     impedance loop tracks the last command). Exits: the controller's own outcomes
     (seated / jammed / search_exhausted / no_contact / over_force) or "timeout".
     """
+    from time import monotonic
+
     st = read_state()
     t0, n = st.t, 0
     while True:
+        if wall_deadline is not None and monotonic() >= wall_deadline:
+            controller.outcome, controller.done = "timeout", True
+            controller.events.append((round(st.t, 3), controller.phase, "wall_timeout"))
+            break
         cmd = controller.step(st)
         send_command(cmd)
         if on_tick:

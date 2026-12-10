@@ -51,7 +51,8 @@ def run_touch_insert(sim, body, ee_link, arm_joints: Sequence, finger_joints: Se
                      k_rot: float = 40.0, gravity_every: int = 8, seed: int = 0,
                      log: Optional[Callable[[str], None]] = None,
                      on_tick: Optional[Callable[[TouchState, object], None]] = None,
-                     controller=None, on_phase: Optional[Callable[[str], None]] = None) -> dict:
+                     controller=None, on_phase: Optional[Callable[[str], None]] = None,
+                     wall_deadline: Optional[float] = None) -> dict:
     """Touch-guided insertion of the held part along world ``axis`` from the current pose.
 
     ``on_phase(phase)``: called when the controller's ``phase`` changes (e.g. eval-only logging).
@@ -143,7 +144,8 @@ def run_touch_insert(sim, body, ee_link, arm_joints: Sequence, finger_joints: Se
                 if ph != seen["phase"]:
                     seen["phase"] = ph
                     on_phase(str(ph))
-        res = run_reactive(ctrl, read_state, send, advance, max_s=max_s, period_s=n_per * dt, on_tick=tick)
+        res = run_reactive(ctrl, read_state, send, advance, max_s=max_s, period_s=n_per * dt,
+                           on_tick=tick, wall_deadline=wall_deadline)
     finally:
         # back to position control where we are, so the next trajectory starts from rest
         q_now = [sim.get_joint_state(body, j).position for j in arm]

@@ -868,6 +868,13 @@ def execute_python_blocks(ctx, task, assistant_content):
     return feedback
 
 
+_INSERTION_PICKUP_REQUIREMENT = (
+    "\nCompletion requires a live insertion-ready grasp. Load touch-guided-insertion "
+    "before pickup. After the short test lift, re-observe the same housing center and tip "
+    "and call verify_grasp successfully BEFORE any carry motion or task_completed()."
+)
+
+
 def handle_task_failure(ctx, task, prompt, scene_analysis, attempt_summaries, feedback):
     """Close a FAILED attempt and open the next one (state: task.failed_task is True,
     set by the VLM reviewer / task_failed() / the no-motion guard).
@@ -910,9 +917,10 @@ def handle_task_failure(ctx, task, prompt, scene_analysis, attempt_summaries, fe
     robot_state = query_robot_state(ctx.main_connection, logger)
     eef_pos = robot_state["eef_pos"]
     skills = task.skills
+    retry_command = prompt + _INSERTION_PICKUP_REQUIREMENT if task.require_insertion_grasp else prompt
     retry_prompt = _build_main_prompt(
         NO_DETECT_OBJECT_TOOL, NO_DETECT_OBJECT_TOOL_INITIAL_PLANNING,
-        eef_pos, prompt, ctx.coords_section, '',
+        eef_pos, retry_command, ctx.coords_section, '',
         scene_analysis=scene_analysis,
         skills_index=skills.index_text() if skills is not None else "",
         loaded_skills=skills.loaded_block() if skills is not None else "",
@@ -1018,7 +1026,7 @@ def run_task_agent_loop(ctx, task, prompt, scene_analysis, attempt_summaries):
                 ctx.logger.info(WARNING + f"{reason} and no task_completed(): ending the attempt for review." + ENDC)
                 idle_turns = attempt_turns = 0
                 forced = True
-                ctx.api.task_completed()
+                ctx.api.task_completed(_forced=True)
         if (task.completed_task or task.failed_task) and budget is not None:
             dur = budget.end_attempt(ended_normally=not forced)
             if dur is not None:
@@ -1044,7 +1052,8 @@ def _start_attempt_budget(ctx, budget):
                     "per code block" + ENDC)
 
 
-def execute_task(ctx, prompt, max_attempts=None, in_context_example=True, scene_analysis=""):
+def execute_task(ctx, prompt, max_attempts=None, in_context_example=True, scene_analysis="",
+                 *, require_insertion_grasp=False):
     """Run a single (sub)task to completion.
 
     Inputs:
@@ -1055,6 +1064,7 @@ def execute_task(ctx, prompt, max_attempts=None, in_context_example=True, scene_
         VLM review between each). Defaults to ctx.args.attempts when None. This is a
         small per-task cap and is distinct from the global args.attempts default.
       in_context_example : bool - include the in-context example on the first attempt.
+      require_insertion_grasp : bool - require a live, verified grasp with an observed free tip.
       scene_analysis : str - perception-VLM scene description already produced by the
         planner for the current world state. Injected into the subtask MAIN_PROMPT's
         SCENE ANALYSIS section and reused across this task's attempts (perception is
@@ -1082,6 +1092,9 @@ def execute_task(ctx, prompt, max_attempts=None, in_context_example=True, scene_
     task.scene_analysis_image_path = ctx.scene_analysis_image_path
     task.overall_command = getattr(ctx, "overall_command", None)
     task.skills = make_skill_session(ctx, "subtask")
+    task.require_insertion_grasp = require_insertion_grasp and any(
+        skill.name == "touch-guided-insertion" for skill in task.skills.index
+    )
     api.task = task
     messages = []
     task.conversation_messages = messages
@@ -1094,6 +1107,8 @@ def execute_task(ctx, prompt, max_attempts=None, in_context_example=True, scene_
     # First-attempt prompt: detect_object tool + optional in-context example
     image_paths = [config.rgb_image_head_path]
     first_command = prepend_to_initial_command(prompt, args, logger)
+    if task.require_insertion_grasp:
+        first_command += _INSERTION_PICKUP_REQUIREMENT
     ic = IN_CONTEXT_EXAMPLE if in_context_example else ''
     if args.reset_eef:
         logger.info(PROGRESS + "--reset-eef: re-homing arm (RESET_EEF) before subtask..." + ENDC)

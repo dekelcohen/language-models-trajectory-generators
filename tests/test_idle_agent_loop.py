@@ -9,7 +9,8 @@ def test_idle_agent_loop_is_ended_for_review(monkeypatch):
                            conversation_messages=[{"role": "assistant", "content": "```python\npass\n```"}])
     calls = {"turns": 0, "completed": 0}
 
-    def task_completed():
+    def task_completed(*, _forced):
+        assert _forced
         calls["completed"] += 1
         task.completed_task = True
 
@@ -34,7 +35,8 @@ def test_endless_moving_attempt_is_ended_for_review(monkeypatch):
                            conversation_messages=[{"role": "assistant", "content": "```python\npass\n```"}])
     calls = {"turns": 0, "completed": 0}
 
-    def task_completed():
+    def task_completed(*, _forced):
+        assert _forced
         calls["completed"] += 1
         task.completed_task = True
 
