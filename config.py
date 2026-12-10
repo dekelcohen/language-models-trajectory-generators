@@ -46,6 +46,7 @@ CLOSED_GRIPPER_MAX_ROT_SPEED = 1.0
 # Commanded closed but both fingers together still this far apart (m) => an object is held.
 # Fully closed is 2 * gripper_goal_position_closed_franka = 1 mm.
 gripper_holding_min_width_franka = 0.005
+GRASP_JAW_DRIFT_M = 0.003
 # Grasp-slip guard (touch/slip_guard.py): stops a trajectory the moment a held part leaves the
 # fingers (finger width / external force from joint torques / tracked distance) and fails the
 # attempt with feedback. External force is sampled every N waypoints (Jacobian + gravity model).

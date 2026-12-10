@@ -4,6 +4,8 @@ import math
 
 import numpy as np
 
+from config import GRASP_JAW_DRIFT_M
+
 
 def _point(value):
     p = np.asarray(value, dtype=float)
@@ -60,7 +62,7 @@ def plan_grasp(jaw_points, center=None, feature=None, uncertainty_m=0.003, secti
 def check_closure(plan, robot, touched_top_z=None, closing_axis=None):
     """Compare actual contact pose and jaw gap with the observed cross-section."""
     width, yaw, pos = (robot.get(k) for k in ("gripper_width", "rotation", "eef_pos"))
-    if not robot.get("gripper_holding") or width is None or pos is None:
+    if not robot.get("gripper_holding") or width is None or not math.isfinite(width) or pos is None:
         return {"ok": False, "reason": "no_measured_hold"}
     if closing_axis is None and yaw is None:
         return {"ok": False, "reason": "unknown_closing_axis"}
@@ -75,7 +77,7 @@ def check_closure(plan, robot, touched_top_z=None, closing_axis=None):
     pos = _point(pos)
     width = float(width)
     reason = "ok"
-    if not math.isfinite(width) or abs(width - span) > 2 * tol:
+    if abs(width - span) > 2 * tol:
         reason = "jaw_gap_mismatch"
     elif abs(float(axis @ _point(plan["closing_axis"]))) < math.cos(math.radians(20)):
         reason = "closing_axis_mismatch"
@@ -92,15 +94,39 @@ def check_closure(plan, robot, touched_top_z=None, closing_axis=None):
             "expected_span_m": span, "center": center.tolist(), "closing_axis": axis.tolist()}
 
 
-def verify_follow(plan, at_close, now, observed_center, observed_feature=None):
+def stable_jaw_gap(at_close, now, tolerance):
+    before, after = at_close.get("gripper_width"), now.get("gripper_width")
+    return (now.get("gripper_holding") and before is not None and after is not None
+            and math.isfinite(before) and math.isfinite(after) and abs(after - before) <= tolerance)
+
+
+def insertion_tip_pose(state, center, feature, span, tolerance):
+    if center is None or feature is None:
+        return {"tip_status": "need_housing_and_tip"}
+    center, feature = _point(center), _point(feature)
+    if np.linalg.norm(feature - center) <= 2 * tolerance:
+        return {"tip_status": "feature_not_resolved"}
+    fingertip = _point(state["eef_pos"])
+    if np.linalg.norm(center - fingertip) > max(span, state["gripper_width"]):
+        return {"tip_status": "housing_not_near_jaws"}
+    yaw = state.get("rotation")
+    if yaw is None:
+        return {"tip_status": "need_top_down_orientation"}
+    return {"tip_status": "ready", "housing_center": center.tolist(),
+            "feature_direction_hand": _unrotate(_unit(feature - center), yaw),
+            "feature_offset_hand": _unrotate(feature - fingertip, yaw)}
+
+
+def verify_follow(plan, at_close, now, observed_center, observed_feature=None, *,
+                  for_insertion=False):
     """Require a measured motion, stable gap, and visual evidence of the part following the hand."""
     if not now.get("gripper_holding") or any(now.get(k) is None for k in ("eef_pos", "gripper_width")):
         return {"ok": False, "reason": "hold_lost"}
     tol = plan["uncertainty_m"]
-    if not math.isfinite(float(now["gripper_width"])) or abs(now["gripper_width"] - at_close["gripper_width"]) > tol:
+    if not stable_jaw_gap(at_close, now, GRASP_JAW_DRIFT_M if for_insertion else tol):
         return {"ok": False, "reason": "jaw_gap_changed"}
     travel = _point(now["eef_pos"]) - _point(at_close["eef_pos"])
-    if np.linalg.norm(travel) < 3 * tol:
+    if np.linalg.norm(travel) < (.009 if for_insertion else 3 * tol):
         return {"ok": False, "reason": "test_motion_too_small"}
     if np.linalg.norm(travel) > max(.06, 2 * plan["span_m"]):
         return {"ok": False, "reason": "test_motion_too_large"}
@@ -114,6 +140,10 @@ def verify_follow(plan, at_close, now, observed_center, observed_feature=None):
         q0, q1 = (quat_from_euler(state["eef_euler"]) for state in (at_close, now))
         if abs(np.dot(q0, q1)) < math.cos(math.radians(5)):
             return {"ok": False, "reason": "test_motion_rotated"}
+    if for_insertion:
+        return {"ok": True, "reason": "measured_test_motion", "jaw_width_m": float(now["gripper_width"]),
+                "carry_rotation": carry_yaw,
+                **insertion_tip_pose(now, observed_center, observed_feature, plan["span_m"], tol)}
     if observed_center is None:
         return {"ok": False, "reason": "need_visual_confirmation"}
     center = _point(observed_center)
@@ -125,10 +155,10 @@ def verify_follow(plan, at_close, now, observed_center, observed_feature=None):
         if observed_feature is None:
             return {"ok": False, "reason": "need_feature_confirmation"}
         feature = _point(observed_feature)
-        if np.linalg.norm(feature - _point(plan["feature"]) - travel) > 2 * tol:
-            return {"ok": False, "reason": "feature_did_not_follow"}
         if np.linalg.norm(feature - center) <= tol:
             return {"ok": False, "reason": "feature_not_resolved"}
+        if np.linalg.norm(feature - _point(plan["feature"]) - travel) > 2 * tol:
+            return {"ok": False, "reason": "feature_did_not_follow"}
         if carry_yaw is not None:
             info["feature_direction_hand"] = _unrotate(_unit(feature - center), carry_yaw)
             info["feature_offset_hand"] = _unrotate(feature - _point(now["eef_pos"]), carry_yaw)

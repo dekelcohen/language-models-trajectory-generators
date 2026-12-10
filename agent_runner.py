@@ -692,7 +692,7 @@ class TaskResult:
 
     def __init__(self, success, attempts, summaries, messages=None,
                  reviewer_reason="", improvement_steps="", accepted_without_review=False,
-                 robot_state_after=None):
+                 robot_state_after=None, insertion_ready=None):
         self.success = success
         self.attempts = attempts
         self.summaries = summaries
@@ -703,6 +703,7 @@ class TaskResult:
         self.accepted_without_review = accepted_without_review
         # Measured gripper/EE state when the subtask ended (sentence for the planner), or None.
         self.robot_state_after = robot_state_after
+        self.insertion_ready = insertion_ready
 
     def as_summary_dict(self):
         """Compact, LLM-friendly view (excludes the full message transcript)."""
@@ -716,6 +717,8 @@ class TaskResult:
         }
         if self.robot_state_after:
             summary["robot_state_after"] = self.robot_state_after
+        if self.insertion_ready is not None:
+            summary["insertion_ready"] = self.insertion_ready
         return summary
 
     def __repr__(self):
@@ -869,9 +872,11 @@ def execute_python_blocks(ctx, task, assistant_content):
 
 
 _INSERTION_PICKUP_REQUIREMENT = (
-    "\nCompletion requires a live insertion-ready grasp. Load touch-guided-insertion "
-    "before pickup. After the short test lift, re-observe the same housing center and tip "
-    "and call verify_grasp successfully BEFORE any carry motion or task_completed()."
+    "\nLoad touch-guided-insertion before pickup. Review whether the intended plug lifted and "
+    "remains held; do not make exact tip localization a pickup criterion. Call "
+    "verify_grasp(..., for_insertion=True) after a straight 2-3 cm lift from the measured "
+    "closure pose, before carrying farther. If the tip is still unresolved after "
+    "one useful fresh observation, hand the held pickup to review instead of regrasping."
 )
 
 
@@ -1064,7 +1069,7 @@ def execute_task(ctx, prompt, max_attempts=None, in_context_example=True, scene_
         VLM review between each). Defaults to ctx.args.attempts when None. This is a
         small per-task cap and is distinct from the global args.attempts default.
       in_context_example : bool - include the in-context example on the first attempt.
-      require_insertion_grasp : bool - require a live, verified grasp with an observed free tip.
+      require_insertion_grasp : bool - check stable hold and report tip readiness separately.
       scene_analysis : str - perception-VLM scene description already produced by the
         planner for the current world state. Injected into the subtask MAIN_PROMPT's
         SCENE ANALYSIS section and reused across this task's attempts (perception is
@@ -1154,6 +1159,12 @@ def execute_task(ctx, prompt, max_attempts=None, in_context_example=True, scene_
 
     logger.info(OK + "FINISHED TASK!" + ENDC)
     end_state = log_world_state(main_connection, logger, "subtask end")
+    insertion_ready = None
+    if task.require_insertion_grasp:
+        verified = (api.get_grasp_info() or {}).get("verified", {})
+        insertion_ready = bool(verified.get("feature_direction_hand") and
+                               verified.get("feature_offset_hand"))
+        logger.info(f"[pickup] review={task.review_succeeded} insertion_ready={insertion_ready}")
     api.clear_grasp_markers()
     return TaskResult(
         success=bool(task.review_succeeded),
@@ -1164,6 +1175,7 @@ def execute_task(ctx, prompt, max_attempts=None, in_context_example=True, scene_
         improvement_steps=task.review_improvement_steps,
         accepted_without_review=bool(task.accepted_without_review),
         robot_state_after=robot_state_sentence(end_state),
+        insertion_ready=insertion_ready,
     )
 
 

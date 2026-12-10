@@ -12,6 +12,11 @@ Genesis / MetaWorld sims. Full design notes: `document.md`. Living status logs: 
 
 ## Rollout outputs
 
+Monitor each live rollout every five minutes: check the latest log/frame, active phase, wall
+time, and cumulative provider spend. Run an external watchdog: an in-process budget check cannot
+interrupt a blocked provider call. If no progress for five minutes or the wall/spend cap is hit,
+stop only that rollout's process tree, save the partial evidence, and record the cutoff reason.
+
 Package every rollout under `outputs/<run-date>/<descriptive-run-name>/` (e.g.
 `outputs/2026-11-08/door_hidden_opus_guardedpull_1/`, via
 `python -m helpers.rollout_report <images_root> --name <name> --out outputs/<run-date>`):

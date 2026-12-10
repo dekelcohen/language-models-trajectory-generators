@@ -3,8 +3,39 @@
 Task: `python main.py -r franka --sim genesis --task usb --touch --attempts 3 --max-planner-iter 5 -c "Pick up the USB plug and insert it into the laptop's USB port"`
 (run in conda env `vlm_traj`; it spawns the `vlm_genesis` server. `-r franka` is required, the default robot is sawyer).
 Skill: `prompts/skills/touch-guided-insertion/SKILL.md`. Controller: `touch/insertion.py`.
+Current workflow and worked check examples: [Plug insertion: pickup, in-hand tip, and seating](../../document.md#plug-insertion-pickup-in-hand-tip-and-seating).
 Door status: see [`open_door.md`](open_door.md) (door:hidden: PyBullet SUCCESS 2/2 on 2026-11-11;
 Genesis SUCCESS 1/1 on 2026-11-12, 71 deg, after the force-limited press / torsional friction fixes).
+
+## Split pickup gate (2026-12-10): 2/3 saw pickup approval, 0/3 insertion-ready
+
+Three grasp-only runs on the reference USB-A scene: Genesis 1.3.3 CPU, Franka, planner on,
+AWS Bedrock Sonnet 5.5 medium, Terra low for scene/wrist perception and medium for review.
+Passing required both a pickup review and a live in-hand tip estimate; these runs did
+not attempt seating.
+
+| Run | Pickup review | Insertion-ready | First commanded test lift | Bedrock model estimate | Terra |
+|---|---|---|---:|---:|---:|
+| [1][usb-split-1] | No; reviewer could not identify the held item | No | 12 cm | $0.94 | 17.95 AIC |
+| [2][usb-split-2] | Yes on initial pickup | No | 8 cm | $0.83 | 13.68 AIC |
+| [3][usb-split-3] | Yes on initial pickup; failed subsequent recovery reviews | No | 8 cm | $0.66 | 13.19 AIC |
+
+All three logged `test_motion_too_large` before assessing the tip; the limit for this
+small housing is 6 cm measured from closure. A later short move starting at the carry
+pose does not reset that reference. Pickup review could now pass without a tip, unlike
+the earlier gate. After the runs, the pickup instructions were clarified to verify
+after a straight 2-3 cm lift **before** carrying farther. The reviewer now explicitly
+scores pickup independently of tip localization; only run 3 included that reviewer
+override. The clarified lift instruction was not rolled out in this batch.
+
+Five-minute watchdog checks saw progress, and no trial needed a timeout. Total:
+44.82 Terra AIC and $2.43 estimated AWS model charges (excludes guardrails and tax).
+The earlier Dec 7 seated result used a different pickup policy, so this is not a
+matched comparison of seating performance.
+
+[usb-split-1]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-10/usb_grasp_aws_sonnet55_terra_split_gate_01
+[usb-split-2]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-10/usb_grasp_aws_sonnet55_terra_split_gate_02
+[usb-split-3]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-10/usb_grasp_aws_sonnet55_terra_split_gate_03
 
 ## Sonnet follow-up (2026-12-07 to 2026-12-08): 1/2 seated
 
@@ -124,9 +155,9 @@ All runs used Sonnet medium and a 30-min cap. A1/B1 used terra wrist pointing; A
 - Gemini pointing found the correct port in B2 but gave 2 false hits on the wrong face in A2. Pointing does not replace face selection.
 - HF: `rollouts/2026-11-12/plug_usba_abl{A,B}_*`.
 
-## Step-by-step: what runs, and how each step has failed
+## Historical workflow: what ran before the new grasp and port scan APIs
 
-The planner splits the task into 2 subtasks: (1) pick up the plug, (2) insert it. Each subtask is LLM code in the agent
+The historical planner split the task into 2 subtasks: (1) pick up the plug, (2) insert it. Each subtask was LLM code in the agent
 loop (`agent_runner.py`), up to 3 attempts, with a VLM reviewer verdict after each attempt.
 
 ### Step 1: pick (skill step 1)

@@ -121,7 +121,7 @@ You are, however, able to call any of the following Python functions, if require
 2. open_gripper() -> None: This function will open the gripper on the robot arm, and will also not return anything.
 3. close_gripper() -> None: This function will close the gripper on the robot arm, and will also not return anything.
 4. task_completed() -> None: Call this function only when the task has been completed. This function will also not return anything.
-For small or partly hidden parts, a head-camera "coarse wrist target" is only for aiming a close-up. Use `verify-precision-grasp`; for a plug/peg intended for insertion, load `touch-guided-insertion` before pickup too. A successful `check_grasp` is not verification: re-observe after the short test motion and call `verify_grasp` before carrying.
+For small or partly hidden parts, use the head-camera "coarse wrist target" only to aim one close-up. Load `verify-precision-grasp`; for a connector, also load `touch-guided-insertion`. After a short test motion, `verify_grasp` checks measured stability. For connector pickup, submit the held plug for review even if the tip is unresolved; never seat with an unresolved tip.
 
 5. generate_linear_trajectory(desc: str, start_pose: list, end_pose: list, num_points: int = 20) -> Trajectory
    class Trajectory:

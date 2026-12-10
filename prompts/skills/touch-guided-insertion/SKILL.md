@@ -15,11 +15,11 @@ metadata:
 # Touch-guided insertion
 
 1. **Verify the pickup.** Load `verify-precision-grasp`. For a small plug use the head point to
-   aim the close-up wrist view, not to close the jaws. Resolve the housing edges, the housing
-   center and the metal tip separately. Use the opposing edges across the housing's short axis,
-   not the length of the plug or the width of its support. Keep the exposed tip outside the pads.
-   `plan_grasp(..., require_feature_clearance=True)` checks tip projection; when picking the
-   grasp center, also leave enough free length for the intended insertion depth.
+   aim one close-up wrist view, not to close the jaws. In that capture, resolve the housing
+   center and its opposing short-axis surfaces. Locate the tip separately if visible. For
+   example, if a tip query returns the same point as the housing, don't average them or sweep
+   multiple angles. Take one different bearing only if it can reveal the occluded feature.
+   Plan the grasp with the tip outside the pads, leaving enough free length for insertion.
 
    If depth does not resolve the housing height, use a connector-type height prior checked
    against the close image, never the detection box (it can include the stand or cable).
@@ -28,11 +28,25 @@ metadata:
    Choose fingertip center = touched top minus half the housing height. Top-down trajectory
    commands are above the measured fingertip position by the robot's gripper depth offset.
    Correct settling with previous command plus measured error; stop if it does not shrink.
-   Check `check_grasp(g)["ok"]` immediately after closing. Lift a short distance, re-observe
-   the same center and tip (use `include_held=True`), and require `verify_grasp` to pass before
-   carrying. A stall on something is not proof of grip orientation.
+   Call `check_grasp(g, for_insertion=True)` after closing. `ok=False` means don't lift;
+   a `warning` means reassess the image and measured closure rather than blindly regrasping.
+   Make a straight 2-3 cm test lift from closure before carrying farther. This is a
+   measurement step, not the full lift to a carry pose. A first lift over 6 cm fails the
+   verifier for a small plug, and another short move does not reset the closure reference.
+   Use one fresh capture with `include_held=True` to
+   locate housing center and tip separately. Call:
+   ```python
+   v = verify_grasp(g, held_center, held_tip, for_insertion=True)
+   ```
+   `ok` checks hold and motion. `tip_status == "ready"` is separate. If the tip is occluded,
+   pass `None`, leave the plug held and submit the physical pickup for review. Review verifies
+   the intended plug left its support and stayed held, not that a tip point was measured.
 
-2. **Scan a fixed, approximately rectangular device base once.** Use a segmentation description
+2. **Resolve the held tip, then scan the fixed device once.** If the test lift passed but
+   the tip was unresolved, take one useful fresh observation of the housing and connector
+   and call `verify_grasp(None, held_center, held_tip, for_insertion=True)`. This updates the
+   same live grasp without putting the plug down. If still unresolved, stop before seating.
+   For a roughly rectangular device, use a segmentation description
    for the base alone (e.g. keyboard deck and its chassis, not the lid, table or full scene).
    Supply the observed opening width or a connector-category prior, in metres:
    ```python

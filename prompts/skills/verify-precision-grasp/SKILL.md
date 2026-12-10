@@ -44,6 +44,12 @@ metadata:
    detection is not success; take one better view. If the object did not follow, or the gap
    changed, stop and reacquire it before closing again.
 
+For connector pickup, `for_insertion=True` on both grasp checks separates measured hold/test
+motion from noisy camera geometry. A gap mismatch against an uncertain visual span is a warning;
+the same jaw gap changing during the lift is a hard failure. A ready tip needs distinct fresh
+housing and tip points from the held object, not an exact match to pre-lift clicks. If the tip
+is unresolved but the short lift worked, keep holding and let pickup review judge the object.
+
 On success, `get_grasp_info()["verified"]` carries the grasp ID, measured jaw opening and available
 feature direction/offset relative to the hand across subtasks. Opening or losing the grasp
 invalidates it. Downstream skills decide which feature must be free and how to use it.

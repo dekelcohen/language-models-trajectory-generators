@@ -92,6 +92,7 @@ class API:
         self.motion_log = []
         # Execution budgets (helpers.run_budget.RunBudget); set by agent_runner.init_agent.
         self.budget = None
+        self._invalidate_grasp()
         # Per-(sub)task mutable state. Replaced with a fresh TaskState per subtask.
         self.task = TaskState(start_trajectory_step=self.trajectory_step)
 
@@ -933,7 +934,7 @@ class API:
         if not known or scan["outcome"] != "confirmed":
             return {"outcome": "opening_unconfirmed"}
         grasp = (self.get_grasp_info() or {}).get("verified") or {}
-        if not grasp.get("feature_direction_hand"):
+        if not (grasp.get("feature_direction_hand") and grasp.get("feature_offset_hand")):
             return {"outcome": "grasp_unavailable"}
         token = (tuple(scan["opening"]["position"]), grasp["grasp_id"])
         if not hasattr(self, "_seat_attempts"):
@@ -1848,7 +1849,7 @@ class API:
         self._grasp_robot_state = None
         self._verified_grasp = None
 
-    def check_grasp(self, plan, *, closing_axis=None):
+    def check_grasp(self, plan, *, closing_axis=None, for_insertion=False):
         """Check measured closure against an observed cross-section before the test lift/pull."""
         from touch.grasp_check import check_closure
 
@@ -1859,18 +1860,39 @@ class API:
             closing_axis = np.asarray(matrix_from_euler(state["eef_euler"])).reshape(3, 3)[:, 1]
         result = check_closure(plan, state,
                                info.get("touched_top_z"), closing_axis=closing_axis)
+        if (for_insertion and not result["ok"] and result["reason"] not in
+                ("no_measured_hold", "unknown_closing_axis")):
+            result.update(ok=True, warning=result["reason"], reason="measured_hold")
         print(f"check_grasp: {result}")
         return result
 
-    def verify_grasp(self, plan, observed_center=None, observed_feature=None, *, closing_axis=None):
+    def verify_grasp(self, plan, observed_center=None, observed_feature=None, *,
+                     closing_axis=None, for_insertion=False):
         """Verify and record the grasp after a short, nearly straight lift or pull."""
-        from touch.grasp_check import verify_follow
+        from touch.grasp_check import insertion_tip_pose, stable_jaw_gap, verify_follow
 
+        if for_insertion and plan is None:
+            info = self.get_grasp_info() or {}
+            verified = info.get("verified")
+            if not verified:
+                return {"ok": False, "reason": "need_measured_test_motion"}
+            state = self.get_robot_state()
+            if (state.get("eef_pos") is None or
+                    not stable_jaw_gap({"gripper_width": verified["jaw_width_m"]},
+                                       state, config.GRASP_JAW_DRIFT_M)):
+                return {"ok": False, "reason": "hold_or_pose_unavailable"}
+            tip = insertion_tip_pose(state, observed_center, observed_feature,
+                                     verified["observed_span_m"], verified["uncertainty_m"])
+            if tip["tip_status"] == "ready":
+                self._verified_grasp.update(tip)
+            print(f"verify_grasp tip: {tip['tip_status']}")
+            return {"ok": True, **tip}
         self._verified_grasp = None
-        result = self.check_grasp(plan, closing_axis=closing_axis)
+        result = self.check_grasp(plan, closing_axis=closing_axis, for_insertion=for_insertion)
         if result["ok"]:
             state = self.get_robot_state()
-            result = verify_follow(plan, self._grasp_robot_state, state, observed_center, observed_feature)
+            result = verify_follow(plan, self._grasp_robot_state, state, observed_center, observed_feature,
+                                   for_insertion=for_insertion)
             if result["ok"]:
                 self._verified_grasp = {**result, "grasp_id": self._grasp_id,
                                         "observed_span_m": plan["span_m"],
@@ -1895,7 +1917,8 @@ class API:
             width = self.get_robot_state()
             if not width.get("gripper_holding") or width.get("gripper_width") is None or (
                 not np.isfinite(width["gripper_width"]) or
-                abs(width["gripper_width"] - verified["jaw_width_m"]) > verified["uncertainty_m"]
+                abs(width["gripper_width"] - verified["jaw_width_m"]) >
+                (config.GRASP_JAW_DRIFT_M if "tip_status" in verified else verified["uncertainty_m"])
             ):
                 self._invalidate_grasp()
                 info = None
@@ -2238,6 +2261,10 @@ class API:
                               .replace("[INSERT 3D COORDINATES PROMPT SECTION]", self.coords_section) \
                               .replace("[INSERT SCENE ANALYSIS SECTION]", scene_section) \
                               .replace("[INSERT MEDIA SECTION]", media_section)
+        if self.task.require_insertion_grasp:
+            prompt += ("\nFor this pickup, score only whether the intended plug left its support and "
+                       "remains held by its housing. Missing tip coordinates or an unresolved tip "
+                       "view are not reasons to fail pickup. Insertion readiness is scored separately.")
 
         # Scene image first, then the chronological trajectory frames (frames mode);
         # in video mode the clips are attached after the scene image.
@@ -2308,26 +2335,21 @@ class API:
 
     def task_completed(self, *, _forced=False):
         is_replay = bool(self.args.replay_log)
-        missing_grasp = False
+        stable_pickup = True
         if self.task.require_insertion_grasp and not is_replay:
-            verified = (self.get_grasp_info() or {}).get("verified", {})
-            missing_grasp = not (verified.get("feature_direction_hand") and verified.get("feature_offset_hand"))
-        if missing_grasp:
-            reason = "Pickup is not complete: no live verified grasp with an observed insertion tip."
-            recovery = ("Use the short test lift and fresh wrist observations of the housing center "
-                        "and tip with verify_grasp. A jaw stall or check_grasp alone is not verification.")
-            self.logger.info(WARNING + reason + ENDC)
-            if not _forced:
-                print(f"{reason} {recovery}")
-                return
+            from touch.grasp_check import stable_jaw_gap
 
+            stable_pickup = stable_jaw_gap(self._grasp_robot_state or {}, self.get_robot_state(),
+                                           config.GRASP_JAW_DRIFT_M)
         self.task.review_clips = create_trajectory_videos(self.logger, self.task.start_attempt_trajectory_step)
         
         self.task.attempt_number += 1
         max_attempts = self.task.max_attempts or self.args.attempts
-        if missing_grasp:
+        if not stable_pickup:
+            reason = "Pickup is not complete: no stable measured hold."
+            self.logger.info(WARNING + reason + ENDC)
             self.task.review_reason = reason
-            self.task.review_improvement_steps = [recovery]
+            self.task.review_improvement_steps = ["Reacquire the plug before closing again."]
             self.task.review_succeeded = False
             self.task.completed_task = self.task.attempt_number >= max_attempts
             self.task.failed_task = not self.task.completed_task

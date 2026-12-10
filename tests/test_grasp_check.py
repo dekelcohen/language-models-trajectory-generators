@@ -64,3 +64,24 @@ def test_api_keeps_verified_handoff_across_subtasks_and_invalidates_on_release()
     assert np.isclose(info["touched_top_z"], .057)
     api.open_gripper()
     assert api.get_grasp_info() is None
+
+
+def test_connector_can_resolve_tip_after_measured_pickup_without_matching_pre_lift_tip():
+    api = API.__new__(API)
+    api.logger = Mock()
+    api.trajectory_step = 11
+    api.main_connection = Mock()
+    api.main_connection.recv.return_value = _state()
+    api._record_grasp()
+    api.get_robot_state = Mock(return_value=_state(pos=(.2, .4, .073)))
+    g = plan_grasp([[.195, .4, .05], [.205, .4, .05]])
+    assert api.check_grasp(g, for_insertion=True)["warning"] == "closing_axis_mismatch"
+    center = [.2, .4, .073]
+    result = api.verify_grasp(g, center, center, for_insertion=True)
+    assert result["ok"] and result["tip_status"] == "feature_not_resolved"
+    assert "feature_offset_hand" not in api.get_grasp_info()["verified"]
+    api._opening_scans = {("device", "port", .012): {"outcome": "confirmed"}}
+    assert api.seat_scanned_opening({"outcome": "confirmed"}, .010, .012)["outcome"] == "grasp_unavailable"
+    result = api.verify_grasp(None, center, [.224, .4, .073], for_insertion=True)
+    assert result["tip_status"] == "ready"
+    assert api.get_grasp_info()["verified"]["feature_offset_hand"] == pytest.approx([0, -.024, 0])

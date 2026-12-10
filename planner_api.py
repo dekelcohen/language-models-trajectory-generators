@@ -105,6 +105,8 @@ class PlannerAPI:
         # Concise print for the planner LLM's next turn
         print(f"execute_subtasks: executed={prompt!r} success={out['success']} remaining_subtasks={len(remaining)}")
         print(f"  attempts={summary['attempts']} accepted_without_review={summary['accepted_without_review']}")
+        if "insertion_ready" in summary:
+            print(f"  insertion_ready={summary['insertion_ready']} (separate from pickup review)")
         if not out["success"]:
             if summary["reviewer_reason"]:
                 print(f"  reviewer_reason: {summary['reviewer_reason']}")
