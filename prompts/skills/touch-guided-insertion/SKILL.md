@@ -25,29 +25,45 @@ metadata:
    against the close image, never the detection box (it can include the stand or cable).
    When using a top touch, close the empty gripper and probe down from above the highest
    observed surface; reject contact on the support or a neighbor. Then retract and open.
-   Choose fingertip center = touched top minus half the housing height. Top-down trajectory
-   commands are above the measured fingertip position by the robot's gripper depth offset.
-   Correct settling with previous command plus measured error; stop if it does not shrink.
+   Choose fingertip center = touched top minus half the housing height. Pass
+   `fingertip_to_command_pose([*center, g["rotation"]])` to the trajectory generator, not
+   the raw fingertip point. It applies the calibrated gripper offset. Convert measured
+   fingertip start poses the same way, but never convert `execute_trajectory`'s `pose`
+   again (it's already a command pose). Before closing, check measured `eef_pos` against
+   the intended housing center. Correct small settling error with previous command plus
+   measured error; stop if it does not shrink. Don't close on the table.
    Call `check_grasp(g, for_insertion=True)` after closing. `ok=False` means don't lift;
    a `warning` means reassess the image and measured closure rather than blindly regrasping.
    Make a straight 2-3 cm test lift from closure before carrying farther. This is a
    measurement step, not the full lift to a carry pose. A first lift over 6 cm for a small
    plug is a warning, not a rejection if hold and the latest tip observations are valid.
-   Use one fresh capture with `include_held=True` to
-   locate housing center and tip separately. Call:
+   After that lift and before turning the wrist, query the same fresh RGB-D frame for two
+   distinct landmarks: the thicker housing center and the center of the far end of the
+   mating tip (not the base of the metal or a finger). Use `include_held=True` and one
+   candidate per query; set `capture=False` on the second query to reuse the frame. Call:
    ```python
    v = verify_grasp(g, held_center, held_tip, for_insertion=True)
    ```
    `ok` checks hold and motion. `tip_status == "ready"` is separate. If the tip is occluded,
    pass `None`, leave the plug held and submit the physical pickup for review. Review verifies
    the intended plug left its support and stayed held, not that a tip point was measured.
+   For a top-down seating grasp, the housing-to-tip vector must be nearly horizontal.
+   If `tip_not_horizontal` is reported, check whether depth hit a finger or the background
+   before deciding that the connector is physically tilted.
 
 2. **Resolve the held tip, then scan the fixed device once.** If the test lift passed but
-   the tip was unresolved, take one useful fresh observation of the housing and connector
-   and call `verify_grasp(None, held_center, held_tip, for_insertion=True)`. This updates the
-   same live grasp without putting the plug down. If still unresolved, stop before seating.
+   the wrist view cannot distinguish both landmarks, use the fixed head camera as a
+   different sightline, not another rigid wrist view of the same occlusion. Each capture
+   records both cameras. For a missing or suspect wrist landmark, use
+   `locate_with_wrist_camera(..., max_points=1, include_held=True, camera="head", zoom=4, capture=False)`
+   without moving. A housing seen by the wrist and a tip seen by the head in that same
+   capture form a valid 3-D pair; do not throw away the good wrist point. Then call
+   `verify_grasp(None, held_center, held_tip, for_insertion=True)`. This updates the same
+   live grasp without putting the plug down. If still unresolved, stop before seating.
    For a roughly rectangular device, use a segmentation description
-   for the base alone (e.g. keyboard deck and its chassis, not the lid, table or full scene).
+   for the base alone (e.g. the low horizontal keyboard deck/chassis meeting the support,
+   excluding the upright screen, lid and table). Don't treat an isolated vertical screen
+   as the base. Never switch off the motion guard to reach a blocked or unreachable view.
    Supply the observed opening width or a connector-category prior, in metres:
    ```python
    s = scan_opening(base_description, port_description, opening_width_m)
@@ -64,7 +80,9 @@ metadata:
    ```python
    r = seat_scanned_opening(s, insertable_tip_length_m, opening_width_m)
    ```
-   Use observed insertable depth or a connector-category prior. This rotates the verified
+   Use observed insertable depth or a connector-category prior. Don't reset yaw to a
+   fixed heading: rotating the hand rotates the plug, and a 180-degree error presents
+   the housing instead of the tip. This helper rotates the verified
    in-hand tip onto the inward face axis, checks clearances, and uses two low-force touches
    on solid face beside the opening. The projection of visual face point minus mean measured
    contact fingertip position onto the inward axis estimates fingertip-to-tip offset. A

@@ -198,7 +198,7 @@ def _transcode_h264(path):
 
 
 # Per-attempt evidence images (pointing / segmentation / perception) copied from the run dir.
-ATTEMPT_IMAGE_RE = re.compile(r"(wrist_locate_.*|scene_analysis_head_.*|affordance_points_.*|seg_overlay_.*|"
+ATTEMPT_IMAGE_RE = re.compile(r"((?:wrist|head)_locate_.*|scene_analysis_head_.*|affordance_points_.*|seg_overlay_.*|"
                               r"bounding_cube_mask_.*|grasp_.*|pointing_.*)\.png$")
 
 
@@ -212,6 +212,11 @@ def _attempt_folders(run, run_dir, dst, frame, last_idx):
             s, e = att["range"]
             clip = os.path.join(vids, f"rgb_image_attempt_{s}_{e}.mp4")
             atts.append((si, ai, att, os.path.getmtime(clip) if os.path.exists(clip) else None))
+    last_end = atts[-1][2]["range"][1] if atts else -1
+    if last_idx - last_end > 5 and not run["end"]:
+        si = max(1, len(run["subtasks"]))
+        ai = len(run["subtasks"][-1]["attempts"]) + 1 if run["subtasks"] else 1
+        atts.append((si, ai, {"range": (last_end + 1, last_idx), "verdict": "UNFINISHED"}, None))
     imgs = sorted((os.path.getmtime(os.path.join(run_dir, f)), f) for f in os.listdir(run_dir)
                   if ATTEMPT_IMAGE_RE.match(f))
     folders = []

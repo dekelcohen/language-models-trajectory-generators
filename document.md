@@ -1844,7 +1844,9 @@ has no `shapely` and nothing on the tracking path needs it.
    visible but the stand hides the tip, plan the pinch from the housing; take a second
    pre-grasp angle only if it can resolve a missing observation needed for that pinch.
    When the housing top is measurable by guarded touch, use top minus half the estimated
-   housing height for the fingertip target. Do not use the top of a bounding box that may
+   housing height for the fingertip target. Convert that target with
+   `fingertip_to_command_pose` before generating a trajectory, then check the measured
+   fingertip position before closing. Do not use the top of a bounding box that may
    include the stand.
 2. **Check the pickup, then resolve the held tip.** After closing, a short lift and a stable
    jaw gap are measured evidence. The reviewer determines whether the intended plug left
@@ -1874,7 +1876,7 @@ The observation uncertainty `u` defaults to 3 mm. The independent
 | Optional pre-lift clearance | If requested, tip projection perpendicular to the jaws in XY should exceed clearance plus `u`. For 8 mm clearance and 3 mm uncertainty, 12 mm passes and 11 mm does not. This is a closure warning, not a device-face clearance test. The closure check returns the first applicable warning. |
 | Short motion and slip | Connector verification requires net travel of at least 9 mm and no more than 10° orientation change. Above `max(60 mm, 2 × observed span)`, it warns but still evaluates the current plug and tip. For a small plug a straight 20 mm lift is preferred; 5 mm fails and 70 mm warns. Gap change from closure must be no more than `GRASP_JAW_DRIFT_M`: 15.6 → 15.8 mm passes, 15.6 → 12 mm fails. Stable gap doesn't rule out pivoting, which is why pickup still receives visual review. |
 | Supported part followed | Connector pickup does **not** hard-match two housing clicks across the lift. A 20 mm lift followed by a 13 mm shift in reported center could mean the second click landed on a different part of the same housing. The reviewer looks for the plug visibly leaving its support and remaining held. |
-| In-hand tip | One fresh held view must supply distinct housing and tip points separated by **more than `2u`**, with the housing within the larger of measured gap and observed span from the fingertips, and with known top-down orientation. A duplicate center/tip hit is unresolved, not slip. A resolved 24 mm housing-to-tip vector specifies direction; fingertip-to-tip offset is computed separately. No exact pre/post tip match is required. |
+| In-hand tip | One fresh held view must supply distinct housing and tip points separated by **more than `2u`**, with the housing within the larger of measured gap and observed span plus `u` from the fingertips, a known top-down orientation, and a housing-to-tip axis within 15° of horizontal (the seating helper's limit). A duplicate or implausibly steep pair is unresolved for seating, not slip. The housing-to-tip vector specifies direction; fingertip-to-tip offset is computed separately. No exact pre/post tip match is required. |
 | Live handoff and seating | Opening/reclosing or losing the hold invalidates the record. A grip with both live tip direction and offset is eligible for guarded seating, not guaranteed clearance. For example, if the planned depth plus pad reach requires 19 mm, a guarded-contact estimate of 17 mm blocks seating even if the image initially suggested 22 mm. |
 
 Use `check_grasp(g, for_insertion=True)` and
@@ -1882,15 +1884,18 @@ Use `check_grasp(g, for_insertion=True)` and
 latter means the measured test motion and hold passed; `tip_status == "ready"` means both
 in-hand tip fields were recorded. If only the tip was missing, after a fresh held view use
 `verify_grasp(None, held_center, held_tip, for_insertion=True)` to update the same live
-grasp. For held-object queries use `include_held=True`. Generic handle verification keeps
-its stricter before/after feature check.
+grasp. For held-object queries use `include_held=True` and reuse the same capture. If the
+gripper occludes the wrist view, use `camera="head", zoom=4, capture=False` to query the
+missing landmark from the existing calibrated fixed RGB-D view. You can combine one
+landmark from each camera when they share the same capture. Generic handle verification
+keeps its stricter before/after feature check.
 
 </details>
 
 **Example command** (Genesis, planner on; launch with an external wall/spend watchdog):
 
 ```powershell
-python main.py -r franka --sim genesis --task usb --touch -lm aws-eu.anthropic.claude-sonnet-5-5 --reasoning-effort medium --planner-perception-vlm copilot-gpt-6.1-terra --wrist-pointing-model copilot-gpt-6.1-terra --review-provider vlm:copilot-gpt-6.1-terra -c "Pick up the USB plug and insert it into the laptop's USB port."
+python main.py -r franka --sim genesis --task usb --touch -lm copilot-claude-sonnet-5.5 --reasoning-effort medium --planner-perception-vlm copilot-gpt-6.1-terra --wrist-pointing-model copilot-gpt-6.1-terra --review-provider vlm:copilot-gpt-6.1-terra -c "Pick up the USB plug and insert it into the laptop's USB port."
 ```
 
 ### Tactile search: edge finder

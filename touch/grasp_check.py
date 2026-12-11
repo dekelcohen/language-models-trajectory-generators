@@ -6,6 +6,8 @@ import numpy as np
 
 from config import GRASP_JAW_DRIFT_M
 
+MAX_SEATING_TIP_TILT = math.radians(15)
+
 
 def _point(value):
     p = np.asarray(value, dtype=float)
@@ -107,13 +109,16 @@ def insertion_tip_pose(state, center, feature, span, tolerance):
     if np.linalg.norm(feature - center) <= 2 * tolerance:
         return {"tip_status": "feature_not_resolved"}
     fingertip = _point(state["eef_pos"])
-    if np.linalg.norm(center - fingertip) > max(span, state["gripper_width"]):
+    if np.linalg.norm(center - fingertip) > max(span, state["gripper_width"]) + tolerance:
         return {"tip_status": "housing_not_near_jaws"}
     yaw = state.get("rotation")
     if yaw is None:
         return {"tip_status": "need_top_down_orientation"}
+    direction = _unit(feature - center)
+    if abs(direction[2]) > math.sin(MAX_SEATING_TIP_TILT):
+        return {"tip_status": "tip_not_horizontal"}
     return {"tip_status": "ready", "housing_center": center.tolist(),
-            "feature_direction_hand": _unrotate(_unit(feature - center), yaw),
+            "feature_direction_hand": _unrotate(direction, yaw),
             "feature_offset_hand": _unrotate(feature - fingertip, yaw)}
 
 

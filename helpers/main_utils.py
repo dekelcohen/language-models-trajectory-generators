@@ -79,6 +79,7 @@ def get_exec_locals(api, logger):
         "verify_grasp": api.verify_grasp,
         # Wrist-camera pointing -> 3D candidates; documented only by the touch skill.
         "locate_with_wrist_camera": api.locate_with_wrist_camera,
+        "fingertip_to_command_pose": api.fingertip_to_command_pose,
         "focus_wrist_camera": api.focus_wrist_camera,
         # Robust aggregation of those candidates (median height, outlier rejection); touch skill.
         "estimate_opening": _estimate_opening(logger),

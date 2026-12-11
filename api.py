@@ -45,13 +45,22 @@ def create_trajectory_videos(logger, start_idx=0):
     return clips
 
 
-def wrist_locate_prompt(description, max_points, coords_format):
+def wrist_locate_prompt(description, max_points, coords_format, *, include_held=False, camera="wrist"):
     """Pointing prompt of API.locate_with_wrist_camera (shared with research/touch/pointing_bench.py)."""
-    return (
-        "This image is from a robot's wrist camera (the white robot gripper is in view). "
-        f"Point at EVERY visible instance of: {description}. Best match first, at most {int(max_points)}. "
+    target_rule = (
+        "The target is the part held in the jaws, not the gripper or anything in the background. "
+        "Point only at the requested landmark on visible part pixels; return [] if it is occluded "
+        "or you cannot distinguish it from the other end of the part. "
+        if include_held else
         "Point at the centre of each instance; skip ones hidden by the gripper. "
         "Never point at an object held between the gripper fingers - it is not the target, even if it looks like it. "
+    )
+    view = ("This image is from a robot's wrist camera (the white robot gripper is in view). "
+            if camera == "wrist" else "This image is from the robot's fixed head camera. ")
+    return (
+        f"{view}"
+        f"Point at EVERY visible instance of: {description}. Best match first, at most {int(max_points)}. "
+        f"{target_rule}"
         f"Coordinates format: {coords_format}. Answer ONLY a JSON list like "
         '[{"point": [..], "label": "short label"}]; [] if none is visible.'
     )
@@ -567,56 +576,72 @@ class API:
             except Exception as e:
                 self.logger.info(PROGRESS + f"Warning: failed to save segmentation mask [{i}] ({label}): {e}" + ENDC)
 
-    def locate_with_wrist_camera(self, description, max_points=4, *, capture=True, include_held=False, zoom=1.):
+    def locate_with_wrist_camera(self, description, max_points=4, *, capture=True, include_held=False,
+                                 zoom=1., camera="wrist"):
         """Point at ``description`` in the wrist-camera image and return 3D world candidates.
 
         For small features the head camera cannot resolve (a USB port on a side face): the
         perception VLM (--planner-perception-vlm) points at every visible match in the wrist
         RGB, each point is lifted to 3D with the wrist depth + calibrated wrist camera pose.
         Returns a best-first list of ``{"label", "position": [x, y, z], "pixel": [u, v]}``;
-        entries without valid depth are dropped. Uses only camera images (Sim2Real safe).
+        entries without valid depth are dropped. For held landmarks only, camera="head" gives an
+        independent view with the same calibrated RGB-D point lifting.
         """
         from llm_providers.model_registry import get_model_info
         from touch.wrist_focus import crop_box, full_frame_pixel
 
         if not 1 <= zoom <= 4:
             raise ValueError("wrist crop zoom must be between 1 and 4")
+        if camera != "wrist" and not (camera == "head" and include_held):
+            raise ValueError("only held-part pointing can choose the head camera")
         if capture:
             self._capture_head_image_and_depth()
         elif getattr(self, "_wrist_capture_step", None) != self.trajectory_step:
             print("locate_with_wrist_camera: no current wrist capture; capture after moving.")
             return []
-        wrist_info = (self.cam_info or {}).get("wrist") if isinstance(self.cam_info, dict) else None
-        if self.wrist_camera_position is None or not wrist_info or wrist_info.get("viewMatrix") is None:
-            print("locate_with_wrist_camera: no calibrated wrist camera in this environment.")
+        info = (self.cam_info or {}).get(camera) if isinstance(self.cam_info, dict) else None
+        cam_pos = getattr(self, f"{camera}_camera_position")
+        cam_quat = getattr(self, f"{camera}_camera_orientation_q")
+        if cam_pos is None or not info or info.get("viewMatrix") is None:
+            print(f"locate_with_wrist_camera: no calibrated {camera} camera in this environment.")
             return []
-        rgb = Image.open(config.rgb_image_wrist_path).convert("RGB")
+        rgb = Image.open(getattr(config, f"rgb_image_{camera}_path")).convert("RGB")
         width, height = rgb.size
-        self.wrist_image_size = rgb.size
-        depth_npy = os.path.splitext(config.depth_image_wrist_path)[0] + ".npy"
+        if camera == "wrist":
+            self.wrist_image_size = rgb.size
+        depth_npy = os.path.splitext(getattr(config, f"depth_image_{camera}_path"))[0] + ".npy"
         if not os.path.exists(depth_npy):
-            print("locate_with_wrist_camera: wrist depth unavailable.")
+            print(f"locate_with_wrist_camera: {camera} depth unavailable.")
             return []
         depth = np.load(depth_npy).astype(np.float32)
 
         self.task.wrist_locate_count = getattr(self.task, "wrist_locate_count", 0) + 1
         safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(description))[:40] or "target"
-        stem = os.path.join(config.images_folder, f"wrist_locate_{safe}_{self.trajectory_step}_{self.task.wrist_locate_count}")
+        stem = os.path.join(config.images_folder, f"{camera}_locate_{safe}_{self.trajectory_step}_{self.task.wrist_locate_count}")
         image_path = stem + ".png"
         rgb.save(image_path)
         input_path = image_path
         crop = None
         if zoom > 1:
-            focus = getattr(self, "_wrist_focus", None)
-            center = focus[1] if focus is not None and focus[0] == self._wrist_frame_id else (width / 2, height / 2)
+            center = (width / 2, height / 2)
+            if include_held:
+                eef_pos = self.get_robot_state().get("eef_pos")
+                if eef_pos is not None:
+                    pixel = utils.project_3d_world_pos_to_2d_pixel(
+                        cam_pos, cam_quat, camera, rgb.size, eef_pos, self.cam_info)
+                    if pixel:
+                        center = pixel
+            else:
+                focus = getattr(self, "_wrist_focus", None)
+                if focus is not None and focus[0] == self._wrist_frame_id:
+                    center = focus[1]
             crop = crop_box(rgb.size, center, zoom)
             input_path = stem + "_crop.png"
             rgb.crop(crop).resize(rgb.size, Image.Resampling.BICUBIC).save(input_path)
         try:
             # Sidecar for offline pointing benchmarks (research/touch/pointing_bench.py): depth + camera pose.
             np.savez_compressed(stem + "_cam.npz", depth=depth,
-                                cam_pos=np.asarray(self.wrist_camera_position, float),
-                                cam_quat=np.asarray(self.wrist_camera_orientation_q, float),
+                                cam_pos=np.asarray(cam_pos, float), cam_quat=np.asarray(cam_quat, float),
                                 cam_info=json.dumps(self.cam_info, default=str), description=str(description))
         except Exception as e:
             print(f"locate_with_wrist_camera: sidecar not saved: {e}")
@@ -625,7 +650,8 @@ class API:
         use_molmo = str(model).startswith("gpu-molmo")  # MolmoPoint on gpu_server: pixel points
         coords_key = "xy_pixels" if use_molmo else get_model_info(model).pointing_coords_format
         coords_format = config.affordance_coords_format_by_key[coords_key]
-        prompt = wrist_locate_prompt(description, max_points, coords_format)
+        prompt = wrist_locate_prompt(description, max_points, coords_format,
+                                     include_held=include_held, camera=camera)
         t_point = time.time()
         try:
             if use_molmo:
@@ -668,11 +694,13 @@ class API:
             ui, vi = int(round(u)), int(round(v))
             if not (0 <= ui < width and 0 <= vi < height):
                 continue
-            z, _info = utils.sample_surface_depth(depth, ui, vi)
+            # At the jaws the nearest neighboring surface is often a finger, not the landmark.
+            z, _info = (utils.sample_surface_depth(depth, ui, vi, radius=0) if include_held
+                        else utils.sample_surface_depth(depth, ui, vi))
             if z is None or not np.isfinite(z):
                 continue
             world = utils.get_world_point_world_frame(
-                self.wrist_camera_position, self.wrist_camera_orientation_q, "wrist",
+                cam_pos, cam_quat, camera,
                 (width, height), [ui, vi, z], cam_info=self.cam_info)
             results.append({"label": str(item.get("label") or description),
                             "position": [round(float(c), 4) for c in np.asarray(world).flatten()[:3]],
@@ -706,7 +734,8 @@ class API:
             cv2.imwrite(stem + "_points.png", img)
         except Exception:
             pass
-        self.logger.info(PROGRESS + f"[wrist-locate] '{description}': {results} (image {image_path})" + ENDC)
+        self.logger.info(PROGRESS + f"[wrist-locate] {camera} include_held={include_held} "
+                         f"'{description}': {results} (image {image_path})" + ENDC)
         print(f"locate_with_wrist_camera('{description}'): {len(results)} candidate(s), best first:")
         for i, r in enumerate(results):
             print(f"  {i + 1}. {r['label']}: {r['position']}")
@@ -820,8 +849,19 @@ class API:
             return None
         return state["eef_pos"] + state["eef_euler"]
 
+    def fingertip_to_command_pose(self, pose):
+        """Convert [fingertip xyz, top-down rotation or roll/pitch/yaw] to a trajectory pose."""
+        p = np.asarray(pose, dtype=float)
+        if p.shape not in ((4,), (6,)) or not np.isfinite(p).all():
+            raise ValueError("use a finite 4- or 6-element fingertip pose")
+        depth = (config.gripper_depth_offset_sawyer if self.args.robot == "sawyer"
+                 else config.gripper_depth_offset_franka)
+        approach = transforms.approach_axis_from_euler(pose_euler(p))
+        return (p[:3] - depth * np.asarray(approach)).tolist() + p[3:].tolist()
+
     def _move_scan_eef(self, waypoint, *, require_verified=True):
-        from sim_adapter.transforms import approach_axis_from_euler, quat_from_euler
+        from sim_adapter.transforms import quat_from_euler
+        from touch.device_scan import FRANKA_REACH
 
         read_pose = self._scan_pose if require_verified else lambda: self._eef_pose(self.get_robot_state())
         start = read_pose()
@@ -829,12 +869,17 @@ class API:
             return False
         traj = self.generate_linear_trajectory("guarded scan transit", start, waypoint, num_points=5)
         # The route uses measured link poses. Convert to the trajectory command frame after slerp.
-        depth_offset = (config.gripper_depth_offset_sawyer if self.args.robot == "sawyer"
-                        else config.gripper_depth_offset_franka)
-        commands = []
-        for p in traj.points:
-            offset = depth_offset * np.asarray(approach_axis_from_euler(p[3:]))
-            commands.append((np.asarray(p[:3]) - offset).tolist() + list(p[3:]))
+        commands = [self.fingertip_to_command_pose(p) for p in traj.points]
+        if require_verified and self.args.robot == "franka":
+            base = self.get_robot_state().get("base_pos")
+            if base is None:
+                return False
+            shoulder = np.asarray(base) + [0., 0., FRANKA_REACH["shoulder_height_m"]]
+            command_xyz = np.asarray(commands)[:, :3]
+            if np.any(np.linalg.norm(command_xyz - shoulder, axis=1) > FRANKA_REACH["max_3d_m"]):
+                self.logger.info(WARNING + "[port scan] skipped flange transit outside reach: "
+                                 f"{waypoint}" + ENDC)
+                return False
         motion = self.execute_trajectory(common_utils.Trajectory(commands, traj.desc),
                                          max_speed=config.CLOSED_GRIPPER_MAX_SPEED,
                                          max_rot_speed=config.CLOSED_GRIPPER_MAX_ROT_SPEED)
@@ -906,6 +951,9 @@ class API:
         footprint = estimate_footprint(points)
         if not footprint["ok"]:
             return {"outcome": "footprint_unavailable", "reason": footprint["reason"]}
+        self.logger.info(PROGRESS + f"[port scan] measured footprint: "
+                         f"{footprint['length']:.3f} x {footprint['width']:.3f} m, "
+                         f"z={footprint['z_bottom']:.3f}..{footprint['z_top']:.3f} m" + ENDC)
         h, w = mask.shape
         for side in footprint["sides"].values():
             for xy in side["endpoints"]:
@@ -1885,6 +1933,7 @@ class API:
                                      verified["observed_span_m"], verified["uncertainty_m"])
             if tip["tip_status"] == "ready":
                 self._verified_grasp.update(tip)
+            self.logger.info(PROGRESS + f"[grasp verify] held tip: {tip['tip_status']}" + ENDC)
             print(f"verify_grasp tip: {tip['tip_status']}")
             return {"ok": True, **tip}
         self._verified_grasp = None
@@ -1902,6 +1951,8 @@ class API:
             elif result["reason"] in ("hold_lost", "jaw_gap_changed"):
                 self._invalidate_grasp()
         print(f"verify_grasp: {result}")
+        if for_insertion:
+            self.logger.info(PROGRESS + f"[grasp verify] {result}" + ENDC)
         return result
 
     def get_grasp_info(self):

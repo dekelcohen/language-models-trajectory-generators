@@ -8,6 +8,7 @@ import numpy as np
 from common_utils import pose_euler
 from touch.device_scan import transit_waypoints
 from touch.face_normal import face_normal_from_touches
+from touch.grasp_check import MAX_SEATING_TIP_TILT
 
 
 def seat_opening(scan, grasp, insert_depth, pad_half_width, read_pose, move, contact, insert, deadline):
@@ -18,7 +19,7 @@ def seat_opening(scan, grasp, insert_depth, pad_half_width, read_pose, move, con
     axis /= np.linalg.norm(axis)
     tangent = np.array([-axis[1], axis[0], 0.])
     direction = np.asarray(grasp["feature_direction_hand"])
-    if abs(direction[2]) > math.sin(math.radians(15)):
+    if abs(direction[2]) > math.sin(MAX_SEATING_TIP_TILT):
         return {"outcome": "tip_not_horizontal"}
     yaw = math.atan2(axis[1], axis[0]) - math.atan2(direction[1], direction[0])
     c, s = math.cos(yaw), math.sin(yaw)

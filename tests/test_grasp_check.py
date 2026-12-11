@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from api import API
-from touch.grasp_check import check_closure, plan_grasp, verify_follow
+from touch.grasp_check import check_closure, insertion_tip_pose, plan_grasp, verify_follow
 
 
 def _plan():
@@ -82,6 +82,9 @@ def test_connector_can_resolve_tip_after_measured_pickup_without_matching_pre_li
     assert "feature_offset_hand" not in api.get_grasp_info()["verified"]
     api._opening_scans = {("device", "port", .012): {"outcome": "confirmed"}}
     assert api.seat_scanned_opening({"outcome": "confirmed"}, .010, .012)["outcome"] == "grasp_unavailable"
+    off_part = api.verify_grasp(None, center, [.201, .401, .023], for_insertion=True)
+    assert off_part == {"ok": True, "tip_status": "tip_not_horizontal"}
+    assert "feature_offset_hand" not in api.get_grasp_info()["verified"]
     result = api.verify_grasp(None, center, [.224, .4, .073], for_insertion=True)
     assert result["tip_status"] == "ready"
     assert api.get_grasp_info()["verified"]["feature_offset_hand"] == pytest.approx([0, -.024, 0])
@@ -100,3 +103,11 @@ def test_long_connector_lift_can_resolve_tip_but_does_not_override_gap_drift():
     now["gripper_width"] = .012
     result = verify_follow(plan, _state(), now, center, feature, for_insertion=True)
     assert not result["ok"] and result["reason"] == "jaw_gap_changed"
+
+
+def test_held_housing_near_jaws_allows_one_observation_uncertainty():
+    state = _state()
+    tip = [.232, .4, .053]
+    assert insertion_tip_pose(state, [.218, .4, .053], tip, .014, .003)["tip_status"] == "ready"
+    assert (insertion_tip_pose(state, [.221, .4, .053], tip, .014, .003)["tip_status"]
+            == "housing_not_near_jaws")

@@ -6,7 +6,7 @@ import pytest
 from PIL import Image
 
 import config
-from api import API
+from api import API, wrist_locate_prompt
 from sim_adapter.camera_math import gl_projection_matrix
 from sim_adapter.transforms import approach_axis_from_euler
 from touch.wrist_focus import centering_shift, crop_box, full_frame_pixel
@@ -79,12 +79,14 @@ def test_oblique_view_changes_sightline_without_descending_below_standoff():
     assert approach_axis_from_euler(goal[3:]) == pytest.approx(ray / np.linalg.norm(ray), abs=5e-5)
 
 
-def test_zoomed_model_point_uses_original_depth_pixel_and_reuses_capture(tmp_path, monkeypatch):
+@pytest.mark.parametrize("camera, include_held", [("wrist", False), ("head", True)])
+def test_zoomed_model_point_uses_original_depth_pixel_and_reuses_capture(tmp_path, monkeypatch,
+                                                                        camera, include_held):
     source = tmp_path / "wrist.png"
     Image.new("RGB", (200, 120)).save(source)
     np.save(tmp_path / "depth.npy", np.ones((120, 200), dtype=np.float32))
-    monkeypatch.setattr(config, "rgb_image_wrist_path", str(source))
-    monkeypatch.setattr(config, "depth_image_wrist_path", str(tmp_path / "depth.png"))
+    monkeypatch.setattr(config, f"rgb_image_{camera}_path", str(source))
+    monkeypatch.setattr(config, f"depth_image_{camera}_path", str(tmp_path / "depth.png"))
     monkeypatch.setattr(config, "images_folder", str(tmp_path))
     monkeypatch.setattr("llm_providers.model_registry.get_model_info",
                         lambda model: SimpleNamespace(pointing_coords_format="xy_pixels"))
@@ -92,27 +94,65 @@ def test_zoomed_model_point_uses_original_depth_pixel_and_reuses_capture(tmp_pat
     monkeypatch.setattr("api.models.call_llm_cached", infer)
     sampled = Mock(return_value=(.5, {}))
     monkeypatch.setattr("api.utils.sample_surface_depth", sampled)
-    monkeypatch.setattr("api.utils.get_world_point_world_frame", Mock(return_value=[.2, .4, .1]))
+    unproject = Mock(return_value=[.2, .4, .1])
+    monkeypatch.setattr("api.utils.get_world_point_world_frame", unproject)
+    project = Mock(return_value=[140, 80])
+    monkeypatch.setattr("api.utils.project_3d_world_pos_to_2d_pixel", project)
     api = API.__new__(API)
     api.trajectory_step = api._wrist_capture_step = 4
     api._wrist_frame_id = 1
     api._wrist_focus = (1, [140, 80])
-    api.cam_info = {"wrist": {"viewMatrix": [1]}}
-    api.wrist_camera_position = [0, 0, .5]
-    api.wrist_camera_orientation_q = [0, 0, 0, 1]
+    api.cam_info = {camera: {"viewMatrix": [1]}}
+    setattr(api, f"{camera}_camera_position", [0, 0, .5])
+    setattr(api, f"{camera}_camera_orientation_q", [0, 0, 0, 1])
     api.args = SimpleNamespace(planner_perception_vlm="test", max_tokens=50, reasoning_effort=None)
     api.main_connection = api.client = api.llm_cache = None
     api.logger = Mock()
     api.task = SimpleNamespace()
     api._capture_head_image_and_depth = Mock()
-    api.get_robot_state = Mock()
+    api.get_robot_state = Mock(return_value=dict(eef_pos=[.2, .4, .1], gripper_holding=False))
 
-    hit, = api.locate_with_wrist_camera("edge", capture=False, include_held=True, zoom=2)
+    hit, = api.locate_with_wrist_camera("edge", capture=False, include_held=include_held, zoom=2, camera=camera)
     assert hit["pixel"] == [140, 80]
     assert sampled.call_args.args[1:] == (140, 80)
+    assert sampled.call_args.kwargs == ({"radius": 0} if include_held else {})
+    assert unproject.call_args.args[2] == camera
+    assert project.call_count == int(include_held)
     assert infer.call_args.kwargs["image_paths"][0].endswith("_crop.png")
-    api.get_robot_state.assert_not_called()
+    assert ("held in the jaws" in infer.call_args.args[3]) == include_held
     api._capture_head_image_and_depth.assert_not_called()
     api.trajectory_step += 1
     assert api.locate_with_wrist_camera("edge", capture=False, zoom=2) == []
     assert infer.call_count == 1
+
+
+def test_held_pointing_prompt_allows_only_visible_held_part_landmarks():
+    held = wrist_locate_prompt("tip end", 1, "pixels", include_held=True)
+    external = wrist_locate_prompt("port", 1, "pixels")
+    assert "held in the jaws" in held
+    assert "return [] if it is occluded" in held
+    assert "Never point at an object held" not in held
+    assert "Never point at an object held" in external
+
+
+def test_fingertip_pose_to_command_preserves_yaw_and_offsets_away_from_part():
+    api = API.__new__(API)
+    api.args = SimpleNamespace(robot="franka")
+    eef = [.2, .4, .08, .5]
+    command = api.fingertip_to_command_pose(eef)
+    assert command == pytest.approx([.2, .4, .08 + config.gripper_depth_offset_franka, .5])
+
+
+def test_held_scan_checks_command_reach_not_just_fingertip_waypoint():
+    api = API.__new__(API)
+    api.args = SimpleNamespace(robot="franka")
+    api.logger = Mock()
+    api.get_robot_state = Mock(return_value={"base_pos": [0., 0., 0.]})
+    outside = [.70, 0., .68, 0., np.pi, 0.]
+    api._scan_pose = Mock(return_value=[.5, 0., .6, 0., np.pi, 0.])
+    api.generate_linear_trajectory = Mock(return_value=SimpleNamespace(
+        points=[api._scan_pose(), outside], desc="scan"))
+    api.execute_trajectory = Mock()
+
+    assert not api._move_scan_eef(outside)
+    api.execute_trajectory.assert_not_called()
