@@ -166,6 +166,18 @@ The scanner now applies the margin only to image X/Y and keeps the actual near/f
 clip planes. The outward-face, depth agreement, and distinct-view checks are unchanged.
 No new camera, detector, or privileged geometry is used.
 
+The [post-fix replay](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-12/usb_active_vision_port_visibility_04)
+reached Terra on both left and near (4.43 min, 0.71 robot AIC). The left wrist view
+returned no point (frame 103); the laptop was crowded against the right edge, with
+no clear view of the opening. The near view returned two pixels at the extreme right
+(frame 173, x=235 and 247 of 256); they landed on the keyboard/deck region and did
+not produce an opening candidate. Right and far were outside the reach checks.
+The segmentation was a new capture, not a byte-for-byte replay of the prior mask.
+The remaining blocker is an adequately framed and resolved view of the actual
+side, not the clip-depth cutoff. Calibrate view planning against the camera optical
+pose, not the hand, and validate two agreeing views in open-hand mode before paying
+for more full-task trials. The open-hand trial and diagnostics attempted no insertion.
+
 ## Dec 10 handoff
 
 - Branch: `tactile_plug_insert`. No rollout is running. `3c5504d` split pickup review from
