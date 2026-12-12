@@ -347,6 +347,8 @@ class ShippedSkillsTest(unittest.TestCase):
 
         self.assertIn("open-close-door-cabinet-drawer", subtask)
         self.assertNotIn("open-close-door-cabinet-drawer", planner)
+        self.assertIn("active-vision", subtask)
+        self.assertNotIn("active-vision", planner)
 
         body = skill_registry.read_body(subtask["open-close-door-cabinet-drawer"])
         self.assertIn("angle_long", body)

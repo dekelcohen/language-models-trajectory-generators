@@ -1,0 +1,111 @@
+"""Fit a low horizontal device deck, and route the wrist through measured free space."""
+
+import math
+
+import numpy as np
+
+from sim_adapter.transforms import approach_axis_from_euler, euler_from_quat, quat_from_euler, slerp
+from touch.device_scan import FRANKA_REACH, _dist_to_rect, _seg_dist, estimate_footprint
+
+
+def estimate_low_deck(points, *, depth_tolerance=.004):
+    """A low-deck prior, requested only for a horizontal base such as a laptop chassis."""
+    raw = estimate_footprint(points)
+    if not raw["ok"] or raw["height"] <= .3 * raw["width"]:
+        return raw
+    points = np.asarray(points, float)
+    z = points[:, 2]
+    low, high = raw["z_bottom"], raw["z_top"]
+    levels = np.sort(z[(low - depth_tolerance <= z) & (z <= low + .4 * (high - low))])
+    right = np.searchsorted(levels, levels + 2 * depth_tolerance, side="right")
+    counts = right - np.arange(len(levels))
+    if not len(counts):
+        return {"ok": False, "reason": "low_deck_unresolved"}
+    peak = int(counts.argmax())
+    if counts[peak] < max(60, .12 * np.isfinite(z).sum()):
+        return {"ok": False, "reason": "low_deck_unresolved"}
+    band = levels[peak:right[peak]]
+    deck = estimate_footprint(points[(z >= low - depth_tolerance) &
+                                     (z <= np.median(band) + depth_tolerance)])
+    if not deck["ok"] or deck["height"] > .3 * deck["width"]:
+        return {"ok": False, "reason": "low_deck_unresolved"}
+    return deck
+
+
+def scan_transit_route(start, goal, footprint, obstacles, arm_base, command_offset, *,
+                       hand_radius=.05, hand_length=.12):
+    """Check direct, perimeter and overhead routes without using a scene-wide lift height.
+
+    Start and goal are calibrated fingertip xyz + Euler. An existing clearance overlap
+    at the measured start (e.g. depth returns from the wrist) may only be escaped;
+    those points still constrain the rest of the route.
+    """
+    a, b = np.asarray(start, float), np.asarray(goal, float)
+    if a.shape != (6,) or b.shape != (6,):
+        return None
+    base = np.asarray(arm_base, float)
+    shoulder = base + [0., 0., FRANKA_REACH["shoulder_height_m"]]
+    cloud = np.asarray(obstacles if obstacles is not None else [], float).reshape(-1, 3)
+    cloud = cloud[np.isfinite(cloud).all(axis=1)]
+    start_axis = np.asarray(approach_axis_from_euler(a[3:]))
+    start_clearance = np.minimum(hand_radius, _seg_dist(cloud, a[:3], a[:3] - hand_length * start_axis))
+
+    def valid(route):
+        floor = start_clearance.copy()
+        current = a
+        for end in route:
+            qa, qb = quat_from_euler(current[3:]), quat_from_euler(end[3:])
+            angle = 2 * math.acos(min(1., abs(float(np.dot(qa, qb)))))
+            n = max(1, math.ceil((np.linalg.norm(end[:3] - current[:3]) + hand_length * angle) / .012))
+            for t in np.linspace(0., 1., n + 1)[1:]:
+                tip = (1 - t) * current[:3] + t * end[:3]
+                axis = np.asarray(approach_axis_from_euler(euler_from_quat(slerp(qa, qb, t))))
+                flange = tip - command_offset * axis
+                if (np.linalg.norm(flange - shoulder) > FRANKA_REACH["max_3d_m"]
+                        or np.linalg.norm(flange[:2] - base[:2]) > FRANKA_REACH["max_xy_m"]):
+                    return False
+                for p in (tip, tip - .5 * hand_length * axis, tip - hand_length * axis):
+                    if (p[2] < footprint["z_top"] + hand_radius
+                            and _dist_to_rect(p[:2], footprint) < hand_radius):
+                        return False
+                clearance = _seg_dist(cloud, tip, tip - hand_length * axis)
+                if np.any(clearance < floor - .003):
+                    return False
+                floor = np.maximum(floor, np.minimum(hand_radius, clearance))
+            current = end
+        return True
+
+    if valid([b]):
+        return [b.tolist()]
+    # Drop out of the occupied start column before translating, then turn at the destination.
+    # No lower route crosses the deck or an observed obstacle unless the sweep clears it.
+    low = footprint["z_bottom"] + hand_radius
+    drops = {max(low, min(a[2] - ratio * hand_length, b[2])) for ratio in (.5, 1., 1.5, 2.)}
+    for h in sorted(drops, reverse=True):
+        if h >= min(a[2], b[2]):
+            continue
+        route = [np.r_[a[:2], h, a[3:]], np.r_[b[:2], h, a[3:]], b]
+        if valid(route):
+            return [p.tolist() for p in route]
+    # Keep the initial orientation until outside the base; then turn near the viewing pose.
+    h = max(a[2], b[2], footprint["z_top"] + 2 * hand_radius)
+    if h <= max(a[2], b[2]) + .12:
+        corners = np.array(footprint.get("corners", []), dtype=float, copy=True).reshape(-1, 2)
+        if len(corners) == 4:
+            center = np.asarray(footprint["center"])
+            corners += 2 * hand_radius * np.sign((corners - center) @ footprint["u"])[:, None] * np.asarray(footprint["u"])
+            corners += 2 * hand_radius * np.sign((corners - center) @ footprint["v"])[:, None] * np.asarray(footprint["v"])
+        around = [[xy] for xy in corners]
+        around += [[corners[i], corners[(i + step) % 4]] for i in range(len(corners)) for step in (1, -1)]
+        for path in sorted(around, key=lambda route: sum(np.linalg.norm(y - x) for x, y in
+                           zip([a[:2], *route], [*route, b[:2]]))):
+            route = [np.r_[xy, h, a[3:]] for xy in path] + [b]
+            if valid(route):
+                return [p.tolist() for p in route]
+    near = _seg_dist(cloud[:, :2], a[:2], b[:2]) < hand_radius + hand_length
+    top = max(footprint["z_top"], float(np.max(cloud[near, 2], initial=-np.inf)))
+    h = max(a[2], b[2], top + 2 * hand_radius)
+    route = [np.r_[a[:2], h, a[3:]], np.r_[b[:2], h, b[3:]], b]
+    if valid(route):
+        return [p.tolist() for p in route]
+    return None

@@ -199,11 +199,11 @@ def _transcode_h264(path):
 
 # Per-attempt evidence images (pointing / segmentation / perception) copied from the run dir.
 ATTEMPT_IMAGE_RE = re.compile(r"((?:wrist|head)_locate_.*|scene_analysis_head_.*|affordance_points_.*|seg_overlay_.*|"
-                              r"bounding_cube_mask_.*|grasp_.*|pointing_.*)\.png$")
+                              r"bounding_cube_mask_.*|grasp_.*|pointing_.*|active_vision_\d+_(?:head|wrist))\.png$")
 
 
 def _attempt_folders(run, run_dir, dst, frame, last_idx):
-    """``s<k>_a<j>/`` per subtask attempt: head + wrist end frames and every pointing / segmentation
+    """``s<k>_a<j>/`` per subtask attempt: head + wrist end frames and every inspection/pointing/segmentation
     image written during that attempt (assigned by file time vs. the attempt's clip save time)."""
     vids = os.path.join(run_dir, "videos")
     atts = []
@@ -378,7 +378,7 @@ def package(run_dir, name, out_root, notes="", metric="", run_date=None):
                 md += [f"  - Sim world-state (EVALUATION ONLY, not seen by the agent): `{att['world'][:400]}`"]
         md += [""]
     md += ["## Files", "", *[f"- `{i}`" for i in images],
-           *[f"- `{f}/` ({v}; head/wrist start+end frames, {n} pointing/segmentation image(s))" for f, v, n in folders],
+           *[f"- `{f}/` ({v}; head/wrist start+end frames, {n} perception evidence image(s))" for f, v, n in folders],
            f"- `videos/` (per-attempt head/wrist clips + full run, H.264; `metadata.jsonl` has {n_meta} rows)",
            "- `vlm_traj.log` (full run log)",
            "- `perception/` (per planner turn: `scene_analysis_head_<step>.png` + `affordance_points_*_<step>.png`)", ""]

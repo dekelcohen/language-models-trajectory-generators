@@ -70,13 +70,19 @@ metadata:
    as the base. Never switch off the motion guard to reach a blocked or unreachable view.
    Supply the observed opening width or a connector-category prior, in metres:
    ```python
-   s = scan_opening(base_description, port_description, opening_width_m)
+   s = scan_opening(base_description, port_description, opening_width_m, low_deck=True)
    ```
-   The route uses the measured footprint, robot base and observed obstacles. It takes one
-   wrist view per feasible side and at most two closer views of plausible openings. Multiple
-   dots in one image are not confirmations. A cropped or hidden side is not evidence that
-   the port is absent. Use the same descriptions across subtasks; the scan is kept for the
-   fixed device and is not repeated on retries. Do not move the device to expose an edge,
+   Use `low_deck=True` for a low horizontal chassis with a separate taller lid or attachment;
+   omit it for upright devices.
+   This is the port-specific variant of the `active-vision` skill; use this scan instead
+   of collecting redundant generic snapshots. The route uses the measured footprint,
+   robot base and observed obstacles. It checks a
+   plausible opening with a second view before moving to another face, then stops if
+   confirmed. Multiple dots in one image are not confirmations. A cropped or hidden side
+   is not evidence that the port is absent. Use the same descriptions and width across
+   subtasks: an interrupted scan retains inspected views and the two-view refinement budget
+   for that fixed device. A blocked move can be retried only from a new measured position.
+   Do not move the device to expose an edge,
    aggregate unrelated points from one face, or repeatedly ask for a top edge. A top-edge
    point is optional rejection evidence, not an insertion target.
 
@@ -95,8 +101,9 @@ metadata:
    location. The gripper stays closed. `seated` is verified by the tactile controller; only
    after seating release and retreat along the outward axis for unplug-free withdrawal.
 
-   `timeout`, `unconfirmed`, `no_opening`, and `*_unavailable` are not success. Do not keep
-   replaying the scan or reset its budget. If the grasp is lost, only re-pick after fresh
+   `timeout`, `scan_incomplete`, `unconfirmed`, `no_opening`, and `*_unavailable` are not
+   success. Resume an interrupted scan only after addressing its blocker; do not loop or
+   try to reset its budget by rephrasing the request. If the grasp is lost, only re-pick after fresh
    positive visual localization followed by a new measured closure and test motion. Don't
    open a good grasp on the assumption the item fell. If recovery is not supported by the
    current views, stop and report what is missing.

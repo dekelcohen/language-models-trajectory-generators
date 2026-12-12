@@ -70,6 +70,8 @@ def get_exec_locals(api, logger):
         # Force-feedback insertion of a held part; documented only by the touch skill.
         "insert_with_touch": api.insert_with_touch,
         "scan_opening": api.scan_opening,
+        "inspect_views": api.inspect_views,
+        "watch_target": api.watch_target,
         "seat_scanned_opening": api.seat_scanned_opening,
         # Force-guarded move (stop on contact); documented by the touch skills.
         "move_until_contact": api.move_until_contact,

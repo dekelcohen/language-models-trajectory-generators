@@ -79,7 +79,7 @@ def test_oblique_view_changes_sightline_without_descending_below_standoff():
     assert approach_axis_from_euler(goal[3:]) == pytest.approx(ray / np.linalg.norm(ray), abs=5e-5)
 
 
-@pytest.mark.parametrize("camera, include_held", [("wrist", False), ("head", True)])
+@pytest.mark.parametrize("camera, include_held", [("wrist", False), ("head", True), ("head", False)])
 def test_zoomed_model_point_uses_original_depth_pixel_and_reuses_capture(tmp_path, monkeypatch,
                                                                         camera, include_held):
     source = tmp_path / "wrist.png"

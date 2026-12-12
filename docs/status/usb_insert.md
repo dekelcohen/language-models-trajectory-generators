@@ -85,9 +85,9 @@ The [rotated third run](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollo
 used a 148-degree port heading and a 20-degree plug yaw offset. Sonnet used an
 actual guarded top probe (`contact` at 4.5 N). Pickup passed review, with a 15.8 mm
 jaw gap after the test lift. The wrist/head reacquisition later logged `held tip: ready`
-explicitly and entered the scan. The first proposed transit raised the fingertip
-to about 0.636 m (commanded flange z about 0.696 m); it tripped the jam guard while
-the gap was still 15.8 mm. No port was confirmed and no guarded seating ran.
+explicitly and entered the scan. The first proposed transit targeted a fingertip
+height of about 0.696 m. It tripped the jam guard at about 0.638 m while the gap was
+still 15.8 mm. No port was confirmed and no guarded seating ran.
 The watchdog stopped the trial at 23 minutes (123.25 robot AIC).
 
 The rotated run separates two scanner problems. Moondream included the lid in the

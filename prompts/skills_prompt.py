@@ -29,7 +29,7 @@ Each skill below is a package of detailed, task-specific know-how that is NOT in
 How to use skills:
 1. Before writing any code for the task, check the descriptions above. If one matches what you are about to do, load it FIRST - it contains procedures and pitfalls this prompt does not.
 [INSERT SKILL LOADING TURN RULE]
-4. Use exactly one of the names listed above; do not invent names, and do not guess at a skill's contents without loading it.
+4. Pass one exact listed name per call. Load complementary skills in the same allowed loading turn when both are needed. Do not invent names or guess a skill's contents without loading it.
 5. A skill may point to extra bundled files; read those with read_file("<path shown in the skill>") only when its instructions tell you to.
 6. If no skill matches, continue normally - skills are optional.
 """

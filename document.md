@@ -1836,6 +1836,23 @@ has no `shapely` and nothing on the tracking path needs it.
   base", which folded the arm).
 - **Rollout packages** now include `perception/` (head scene images + per-step affordance-point overlays).
 
+## Active vision: occlusion, close-up evidence, and moving targets
+
+The [active-vision skill](prompts/skills/active-vision/SKILL.md) selects viewpoints from
+measured geometry and the missing evidence, not from a fixed scene script. `inspect_views`
+uses the measured camera pose and target projection to gate each snapshot, then sends the
+image to the configured VLM reviewer only for eligible, unmet goals. Reuse the scan ID
+for the same stationary target to keep accepted photos, skip previous views, and preserve
+the original deadline and view limit. This handles top plus side inspection without
+calling the reviewer again after both pass.
+
+Use `watch_target` to reacquire a distinct object that may move into an observed region.
+It samples the same stationary camera without commanding arm motion and returns fresh,
+timestamped RGB-D candidates. An ambiguous frame breaks continuity; a measured displacement
+between successive detections is evidence, not continuous tracking. For the latter, use
+the existing `--tracking` path during trajectories. All scans stop between calls when their
+budget expires; use an external watchdog for an in-flight call that stops returning.
+
 ## Plug insertion: pickup, in-hand tip, and seating
 
 1. **Find and pick up the plug.** Head-camera pointing is a coarse search center, not a
@@ -1853,9 +1870,13 @@ has no `shapely` and nothing on the tracking path needs it.
    its support and stayed held. A good pickup can return `insertion_ready=False` if the
    camera cannot distinguish its tip. Keep the plug held. In the next subtask take one
    useful fresh RGB-D view of the held plug, not another blind pickup.
-3. **Scan the opening and seat.** With a live held-tip pose, scan each feasible side of the
-   fixed device once and refine plausible openings. For example, a cropped laptop side is
-   unknown, not evidence that no port exists. Seat only a confirmed opening: guarded
+3. **Scan the opening and seat.** With a live held-tip pose, inspect the reachable sides
+   of the fixed device until a plausible match is confirmed from two distinct views. An
+   interrupted scan retains its inspected views and refines a candidate before crossing
+   to an unnecessary face. For a low chassis, fit the low horizontal band while keeping
+   taller returns as obstacles, then check direct, perimeter, and raised routes against
+   the measured cloud and flange reach. A cropped laptop side is unknown, not evidence
+   that no port exists. Seat only a confirmed opening: guarded
    contacts beside it check alignment and actual pad clearance, then reactive tactile
    search corrects residual error. `grasp_unavailable`, `tool_offset_mismatch`, and
    `search_exhausted` are distinct failures, not permission to move the device.

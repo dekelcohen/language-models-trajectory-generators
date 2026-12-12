@@ -11,7 +11,8 @@ from touch.face_normal import face_normal_from_touches
 from touch.grasp_check import MAX_SEATING_TIP_TILT
 
 
-def seat_opening(scan, grasp, insert_depth, pad_half_width, read_pose, move, contact, insert, deadline):
+def seat_opening(scan, grasp, insert_depth, pad_half_width, read_pose, move, contact, insert, deadline, *,
+                 transit=None):
     """Seat with one bounded calibration and insertion; never release or regrasp here."""
     opening = scan["opening"]
     port = np.asarray(opening["position"])
@@ -72,7 +73,13 @@ def seat_opening(scan, grasp, insert_depth, pad_half_width, read_pose, move, con
         sample = port + sign * probe_dist * tangent
         outside = sample - off - standoff * axis
         if not hits:
-            for waypoint in transit_waypoints(state, pose(outside), scan["safe_z"])[:-1]:
+            if transit is None:
+                route = transit_waypoints(state, pose(outside), scan["safe_z"])[:-1]
+            else:
+                route = transit(state, pose(outside - max(.05, 2 * pad_half_width) * axis))
+                if route is None:
+                    return {"outcome": "approach_route_unavailable"}
+            for waypoint in route:
                 if not go(waypoint):
                     return blocked()
         if not go(pose(outside), accurate=True):

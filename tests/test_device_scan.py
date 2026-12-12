@@ -17,6 +17,7 @@ from touch.device_scan import (
     wrap_angle,
     wrap_half_turn,
 )
+from touch.scan_route import estimate_low_deck, scan_transit_route
 
 L, W, H = 0.32, 0.22, 0.02
 
@@ -62,6 +63,41 @@ def test_footprint_recovers_rectangle_and_side_evidence():
     # the long sides' outward normals are +-v, the short ones +-u
     assert fp["sides"]["+v"]["kind"] == "long" and fp["sides"]["+u"]["kind"] == "short"
     assert abs(fp["sides"]["+v"]["length"] - fp["length"]) < 1e-6
+
+
+def test_low_deck_fit_does_not_promote_a_lid_to_the_port_face():
+    center, yaw, bottom = [.46, .22], .42, .08
+    deck = box_points(center, yaw, z0=bottom, step=.009)
+    xx, zz = np.meshgrid(np.linspace(-.16, .16, 54), np.linspace(.10, .35, 40))
+    lid = np.c_[xx.ravel(), np.full(xx.size, .11)] @ _rot(yaw).T + center
+    lid = np.c_[lid, zz.ravel()]
+    cloud = np.vstack([deck, lid])
+    assert estimate_footprint(cloud)["z_top"] > .30
+    fit = estimate_low_deck(cloud)
+    assert fit["ok"] and fit["z_top"] == pytest.approx(bottom + H, abs=.005)
+    assert fit["z_bottom"] == pytest.approx(bottom, abs=.01)
+    assert abs(wrap_half_turn(fit["yaw"] - yaw)) < .03
+
+
+def test_transit_ignores_off_route_height_but_keeps_an_on_route_blocker():
+    deck = estimate_footprint(box_points([.50, .30], 0.))
+    a = [.3, .04, .23, math.pi, 0., 0.]
+    b = [.65, .04, .23, math.pi, 0., 0.]
+    off_path = [[.45, .35, .64]]
+    assert scan_transit_route(a, b, deck, off_path, [0., 0., 0.], .06) == [b]
+    blocker = [[.46, y, z] for y in np.arange(-.50, .75, .02) for z in np.arange(.02, .83, .02)]
+    assert scan_transit_route(a, b, deck, blocker + off_path, [0., 0., 0.], .06) is None
+
+
+def test_transit_escapes_start_overlap_without_raising_into_it():
+    deck = estimate_footprint(box_points([.50, .35], 0.))
+    a = [.30, .04, .36, math.pi, 0., 0.]
+    b = [.56, .04, .35, math.pi, 0., 0.]
+    over_start = [[x, .04, .40] for x in np.linspace(.31, .40, 20)]
+    route = scan_transit_route(a, b, deck, over_start, [0., 0., 0.], .06)
+    assert route is not None
+    assert route[0][:2] == a[:2] and route[0][2] < .25
+    assert route[-1] == b
 
 
 @pytest.mark.parametrize("yaw", [math.pi / 2 - 0.01, math.pi / 2 + 0.01, -math.pi / 2 + 0.003, math.pi])

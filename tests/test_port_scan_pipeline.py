@@ -4,11 +4,12 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from touch.port_scan import scan_port
+from touch.port_scan import ScanProgress, scan_port
 from touch.seat_opening import seat_opening
 
 
-def test_scan_observes_each_feasible_side_once_and_refines_only_candidate(monkeypatch):
+@pytest.fixture
+def scan_views(monkeypatch):
     normal, target = [-1., 0., 0.], [.3, .4, .1]
     sides = [{"id": s, "normal": normal, "midpoint": target, "tangent": [0., 1., 0.], "length": .20}
              for s in ("near", "right", "far")]
@@ -19,9 +20,16 @@ def test_scan_observes_each_feasible_side_once_and_refines_only_candidate(monkey
 
     overview = dict(sides=sides, safe_z=.30, views=[
         view("near", 0, .4), view("right", 0, .5), view("far", 0, .6, feasible=False)])
-    close = dict(sides=sides, safe_z=.30, views=[view("near", 1, .45)])
-    plan = Mock(side_effect=[overview, close])
+    close = dict(sides=sides, safe_z=.30, views=[view("near", 0, .45)])
+    plan = Mock(side_effect=lambda *a, **kw: close if kw.get("mode") == "close" else overview)
     monkeypatch.setattr("touch.port_scan.plan_side_views", plan)
+    fp = dict(z_bottom=.09, z_top=.11, center=[.40, .40], u=[1., 0.], v=[0., 1.],
+              length=.20, width=.20)
+    return fp, target, plan
+
+
+def test_scan_confirms_locally_without_visiting_unneeded_faces(scan_views):
+    fp, target, plan = scan_views
     pose = [.10, .3, .20, 0., 0., 0.]
     visits = []
 
@@ -31,18 +39,77 @@ def test_scan_observes_each_feasible_side_once_and_refines_only_candidate(monkey
 
     def observe(v, side):
         assert pose == v["pose"]
-        visits.append(v["id"])
+        visits.append((v["id"], pose[1]))
         return dict(camera_pos=pose[:3], hits=[{"position": target}] if side["id"] == "near" else [])
 
-    fp = dict(z_bottom=.09, z_top=.11, center=[.40, .40], u=[1., 0.], v=[0., 1.],
-              length=.20, width=.20)
     result = scan_port(fp, None, [0, 0, 0],
                        lambda: pose[:], move, observe, .012, time.monotonic() + 10)
-    assert visits == ["near#0", "right#0", "near#1"]
+    assert visits == [("near#0", .4), ("near#0", .45)]
     assert result["outcome"] == "confirmed"
+    assert result["coverage"]["right"] == "not_visited"
     assert result["coverage"]["far"] == "beyond_reach_xy"
     assert result["opening"]["votes"] == 2
     assert plan.call_args.kwargs["sides"] == ["near"]
+
+
+def test_scan_resumes_after_timeout_without_repeating_paid_observation(scan_views, monkeypatch):
+    fp, target, _ = scan_views
+    pose = [.10, .3, .20, 0., 0., 0.]
+    now = 0.
+    visits = []
+    progress = ScanProgress()
+    monkeypatch.setattr("touch.port_scan.time.monotonic", lambda: now)
+
+    def move(goal):
+        pose[:] = goal
+        return True
+
+    def observe(view, side):
+        nonlocal now
+        now += 2
+        visits.append((view["id"], pose[1]))
+        return {"camera_pos": pose[:3], "hits": [{"position": target}]}
+
+    def run(deadline):
+        return scan_port(fp, None, [0, 0, 0], lambda: pose[:], move, observe, .012,
+                         deadline, progress=progress)
+
+    assert run(1.)["outcome"] == "timeout"
+    assert run(10.)["outcome"] == "confirmed"
+    assert visits == [("near#0", .4), ("near#0", .45)]
+
+
+def test_scan_retries_blocked_view_only_from_a_changed_start(scan_views):
+    fp, _, _ = scan_views
+    pose = [.10, .3, .20, 0., 0., 0.]
+    progress = ScanProgress()
+    move = Mock(return_value=False)
+    observe = Mock(return_value={"camera_pos": [.15, .4, .2], "hits": []})
+
+    def run():
+        return scan_port(fp, None, [0, 0, 0], lambda: pose[:], move, observe, .012,
+                         time.monotonic() + 10, progress=progress)
+
+    assert run()["coverage"]["near"] == "motion_stalled"
+    assert move.call_count == 2
+    assert run()["outcome"] == "scan_incomplete"
+    assert move.call_count == 2
+    observe.assert_not_called()
+    pose[1] += .03
+    move.return_value = True
+    assert run()["coverage"]["near"] == "observed"
+    assert observe.call_count == 2
+
+
+def test_scan_rejects_unavailable_route_before_any_motion_or_review(scan_views):
+    fp, _, _ = scan_views
+    move, observe = Mock(), Mock()
+    result = scan_port(fp, None, [0, 0, 0], lambda: [.1, .3, .2, 0., 0., 0.],
+                       move, observe, .012, time.monotonic() + 10, transit=lambda *a: None)
+    assert result["outcome"] == "scan_incomplete"
+    assert result["coverage"]["near"] == "route_unavailable"
+    move.assert_not_called()
+    observe.assert_not_called()
 
 
 @pytest.mark.parametrize("measured, outcome", [(.023, "seated"), (.038, "tool_offset_mismatch")])
