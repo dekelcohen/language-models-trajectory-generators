@@ -846,6 +846,9 @@ class API:
             normalized[name] = (criterion, float(low), float(high))
         views = list(views)
         for view in views:
+            if "helps" in view and (not isinstance(view["helps"], (list, tuple))
+                                    or any(name not in normalized for name in view["helps"])):
+                raise ValueError("view helps must list the goal IDs it is planned to address")
             if view_key(view)[0] == "wrist":
                 h = view.get("stand_off", .14) * math.sin(math.radians(view.get("elevation_deg", 90.)))
                 if clearance_z is None or not np.isfinite(clearance_z) or clearance_z < target[2] + h:
@@ -1071,15 +1074,19 @@ class API:
         hits = self.locate_with_wrist_camera(description, capture=False)
         return {"camera_pos": list(cam_pos), "hits": hits}
 
-    def scan_opening(self, device_base, description, opening_width, wall_budget_s=100., *, low_deck=False):
+    def scan_opening(self, device_base, description, opening_width, wall_budget_s=100., *,
+                     low_deck=False, inspection_only=False, preferred_sides=()):
         """Resume a bounded scan for a fixed device; reuse observed views and confirmed openings."""
         from copy import deepcopy
-        from touch.device_scan import estimate_footprint
+        from touch.device_scan import SIDE_IDS, estimate_footprint
         from touch.port_scan import ScanProgress, scan_port
         from touch.scan_route import estimate_low_deck, scan_transit_route
 
         if not (0 < opening_width < .15 and 0 < wall_budget_s <= 120):
             raise ValueError("use a positive opening width (metres) and a scan budget of at most 120 s")
+        preferred_sides = tuple(preferred_sides)
+        if any(side not in SIDE_IDS for side in preferred_sides) or len(set(preferred_sides)) != len(preferred_sides):
+            raise ValueError("preferred_sides must be distinct robot-relative sides: near, right, far, left")
         if not hasattr(self, "_opening_scans"):
             self._opening_scans = {}
         if not hasattr(self, "_opening_scan_progress"):
@@ -1088,10 +1095,21 @@ class API:
         if key in self._opening_scans:
             return deepcopy(self._opening_scans[key])
         deadline = time.monotonic() + wall_budget_s
-        start = self._scan_pose()
+
+        def inspection_pose():
+            state = self.get_robot_state()
+            return self._eef_pose(state) if state.get("gripper_open") else None
+
+        def inspection_move(waypoint):
+            return inspection_pose() is not None and self._move_scan_eef(waypoint, require_verified=False)
+
+        read_pose = inspection_pose if inspection_only else self._scan_pose
+        move = inspection_move if inspection_only else self._move_scan_eef
+        start = read_pose()
         base = self.get_robot_state().get("base_pos") if start is not None else None
         if base is None:
-            return {"outcome": "grasp_or_calibration_unavailable"}
+            return {"outcome": "open_hand_or_calibration_required" if inspection_only
+                    else "grasp_or_calibration_unavailable"}
         previous = self._opening_scan_progress.get(key)
         if previous is not None:
             footprint, progress = previous
@@ -1130,9 +1148,12 @@ class API:
                                      f"max fingertip z={max(p[2] for p in route):.3f} m" + ENDC)
                 return route
 
-        scan = scan_port(footprint, obstacles, base, self._scan_pose, self._move_scan_eef,
+        scan = scan_port(footprint, obstacles, base, read_pose, move,
                          lambda view, side: self._observe_opening(view, side, description),
-                         opening_width, deadline, progress=progress, transit=transit)
+                         opening_width, deadline, progress=progress, transit=transit,
+                         preferred_sides=preferred_sides)
+        if inspection_only and scan["outcome"] == "grasp_unavailable":
+            scan["outcome"] = "open_hand_or_calibration_required"
         if scan["outcome"] in ("confirmed", "no_opening"):
             self._opening_scans[key] = scan
         self.logger.info(PROGRESS + f"[port scan] {scan}" + ENDC)

@@ -18,7 +18,7 @@ class ScanProgress:
 
 
 def scan_port(footprint, obstacles, arm_base, read_pose, move, observe, width, deadline, *,
-              progress=None, transit=None):
+              progress=None, transit=None, preferred_sides=()):
     """Keep distinct wrist views across calls for one fixed device and port description."""
     progress = progress if progress is not None else ScanProgress()
     initial = read_pose()
@@ -27,6 +27,8 @@ def scan_port(footprint, obstacles, arm_base, read_pose, move, observe, width, d
     overview = plan_side_views(footprint, arm_base, initial, obstacle_points=obstacles)
     safe_z = overview["safe_z"]
     sides = {s["id"]: s for s in overview["sides"]}
+    priority = {side: i for i, side in enumerate(preferred_sides)}
+    ordered = sorted(overview["views"], key=lambda view: priority.get(view["side"], len(priority)))
     observations = progress.observations
     coverage = {}
     visited_now = set()
@@ -88,7 +90,7 @@ def scan_port(footprint, obstacles, arm_base, read_pose, move, observe, width, d
         return dict(outcome=outcome, coverage=coverage, safe_z=safe_z, **extra)
 
     while True:
-        for view in overview["views"]:
+        for view in ordered:
             key, side = ("overview", view["id"]), view["side"]
             if key in progress.inspected:
                 coverage[side] = progress.inspected[key]
@@ -122,7 +124,7 @@ def scan_port(footprint, obstacles, arm_base, read_pose, move, observe, width, d
         if close is not None:
             status = visit(close, "close")
         else:
-            view = next((v for v in overview["views"] if available(v, "overview")), None)
+            view = next((v for v in ordered if available(v, "overview")), None)
             if view is None:
                 if any("position" in e for e in estimates.values()):
                     return result("unconfirmed")

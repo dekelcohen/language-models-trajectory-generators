@@ -59,6 +59,8 @@ class ViewScan:
         for view in views:
             if self._stop(goals):
                 break
+            if not any(name not in self.evidence for name in view.get("helps", goals)):
+                continue
             key = view_key(view)
             if key in self.attempts:
                 continue

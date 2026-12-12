@@ -12,26 +12,34 @@ metadata:
 
 # Active vision
 
-1. **Define what would stop the scan.** From the task, name the target, the evidence it
-   needs, and how many distinct observations are necessary. Separate required observations
-   (a top **and** a side photo) from alternatives (any one view of a readable label).
-   State observable requirements: the correct part fills enough of the frame, the
-   requested surface is visible, the image is sharp, or a feature agrees across views.
-   A point, a camera move, or a VLM guess alone is not success.
-2. **Plan only useful views.** Start with a useful calibrated fixed head camera view if
-   one can satisfy a missing requirement. Otherwise choose a wrist viewpoint from observed
-   target and support geometry. List viewpoints in order of information per move: prefer
-   clear lines of sight, distinct bearings or elevations, and short reachable transits.
-   Include a different bearing for likely occlusion, not a series of nearly identical
-   images. Never infer that a hidden surface lacks a feature. Don't move the part to get
-   a photograph unless the task specifically asks for manipulation.
+1. **Define the search.** Name the target, its anchor or search region, the places and
+   views that could satisfy the goal, and the evidence that ends it. For a USB-A port,
+   the anchor is the laptop chassis and the likely search region is its side faces,
+   not the screen, keyboard, table, or loose USB stick. Rank measured clues first
+   (a visible opening or an accessible labeled side), then reachable uninspected
+   sides. A category prior is not proof of which side holds the port. Separate required
+   observations (a top **and** a side photo) from alternatives (either side showing a
+   readable label). A point, a camera move, or a VLM guess alone is not success.
+2. **Plan only useful viewpoints and snapshot points.** Start with the calibrated fixed
+   head camera if it can answer a missing question without moving. When it sees only
+   the coarse target, plan wrist poses from its observed geometry: face-relative
+   bearing, elevation, stand-off, and the measured clear transit to each pose.
+   Prefer short reachable moves with a clear line of sight. Take one snapshot after
+   settling at each selected pose, not at every transit waypoint. Capture again only
+   for new coverage, a materially different angle or scale, or a fresh temporal
+   sample when the target can move. Confirm a plausible hit locally before scanning
+   more faces. Never infer that an unseen surface lacks a feature or move the part
+   just to get a photograph.
 3. **Capture and check after each view.** For a stationary target with an open hand
    use `inspect_views`. Pass a stable scan ID, the object description, a coarse measured
    world point, named goals, and an ordered sequence. Each goal is
    `(visual criterion, min elevation, max elevation)` in degrees above horizontal.
    Python checks calibration, target projection and the **measured** viewing elevation;
    the configured visual reviewer sees the actual saved snapshot and scores the visible
-   criteria. Use paths in `result["evidence"]` as the final photos.
+   criteria. Use paths in `result["evidence"]` as the final photos. Label a candidate with
+   `helps` when it is only useful for certain goals; it is skipped if those goals are
+   already satisfied. If precise coordinates are needed, localize the feature on the
+   fresh calibrated RGB-D view where it became visible, not at its earlier occlusion.
 
    For a plug on a stand with a top-photo and a side-photo requirement:
    ```python
@@ -40,9 +48,11 @@ metadata:
        "side": ("The plug's side profile is sharp and not hidden by its stand or the robot.", 0, 40),
    }
    views = [
-       {"camera": "wrist", "elevation_deg": 90, "stand_off": top_distance},
-       {"camera": "wrist", "elevation_deg": side_elevation, "bearing": clear_side, "stand_off": side_distance},
-       {"camera": "wrist", "elevation_deg": side_elevation, "bearing": other_clear_side, "stand_off": side_distance},
+       {"camera": "wrist", "elevation_deg": 90, "stand_off": top_distance, "helps": ["top"]},
+       {"camera": "wrist", "elevation_deg": side_elevation, "bearing": clear_side,
+        "stand_off": side_distance, "helps": ["side"]},
+       {"camera": "wrist", "elevation_deg": side_elevation, "bearing": other_clear_side,
+        "stand_off": side_distance, "helps": ["side"]},
    ]
    result = inspect_views("plug-top-and-side", plug_description, observed_plug_center, goals, views,
                           clearance_z=observed_clearance_height, max_views=3, wall_budget_s=60)
@@ -60,12 +70,20 @@ metadata:
    Report captured evidence and missing observations on failure. The deadline prevents
    starting additional work; an external watchdog bounds a blocked motion/provider call.
 
-**Composition: find a matching laptop port while holding a verified plug.** Take the
-goal and stopping rules from this skill, then use `touch-guided-insertion` and
-`scan_opening` instead of photographing each face with `inspect_views`. The port scan
-plans around the measured chassis, obtains calibrated wrist points, and checks a
-candidate from a spatially distinct view. Confirming a port ends the scan without
-covering unrelated faces. Port confirmation is not tactile seating success.
+**Example: find a hidden laptop port.** Use the dedicated scan instead of photographing
+each face with `inspect_views`. Its overview pose looks toward the selected chassis side,
+then a closer pose tests a plausible opening from a spatially distinct wrist view. Use
+`preferred_sides` only for observed robot-relative priorities (`near`, `right`, `far`,
+`left`); it changes the order, not coverage or confirmation. Without a clue, omit it.
+```python
+port = scan_opening(chassis_description, matching_port_description, opening_width_m,
+                    low_deck=True, inspection_only=True, wall_budget_s=60)
+print(port["outcome"], port.get("coverage"))
+```
+This open-hand scan needs no contact. When combining with `touch-guided-insertion`,
+omit `inspection_only` after verifying the held plug, reuse the same request if
+interrupted, and pass only a `confirmed` opening to seating. Port confirmation is
+not tactile seating success.
 
 **Moving target or a target that may enter view.** Watch a calibrated fixed view first
 instead of reusing a stale location to move the arm. For example, watch a clearly

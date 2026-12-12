@@ -33,7 +33,8 @@ def test_geometry_and_visual_review_both_gate_completion(monkeypatch, tmp_path):
     result = api.inspect_views("plug", "USB plug", [0., 0., 0.], goals, [head_view])
     assert result["outcome"] == "needs_views" and result["remaining"] == ["side"]
     result = api.inspect_views("plug", "USB plug", [0., 0., 0.], goals,
-                               [head_view, side_view, {"camera": "wrist"}], clearance_z=.3)
+                               [head_view, {"camera": "wrist", "helps": ["top"]}, side_view],
+                               clearance_z=.3)
     assert result["outcome"] == "satisfied"
     assert result["evidence"]["top"]["camera"] == "head"
     assert result["evidence"]["side"]["camera"] == "wrist"

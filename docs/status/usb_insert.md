@@ -109,6 +109,33 @@ diagnostic and three full-task rollouts used 408.18 robot AIC in the campaign le
 (about 797 AIC including the coding session at the final rollout cutoff). Do not
 count the pickup probe or port-scan motions as insertion attempts.
 
+## Dec 12 active-vision scan follow-up
+
+The [active-vision skill](../../prompts/skills/active-vision/SKILL.md) describes the
+target, likely region, evidence to stop, and candidate camera poses before motion.
+The port-specific scan visits each requested overview once, checks a plausible
+hit from a distinct close view before crossing to another face, and retains
+observations and its two-view refinement allowance across interruptions. It does
+not cache a blocked route as an observation. For the laptop, the low-deck fit
+uses the measured horizontal band for the port target and retains the lid and
+other points in the obstacle cloud. The Franka route checks direct and alternative
+paths against that cloud and the tool's reach; it does not automatically lift to
+one global clearance height.
+
+On the earlier rotated trial's saved calibrated RGB-D, the fitted chassis top
+was 78 mm instead of 344 mm. The route from the recorded pose started by moving
+down to about 215 mm, with reachable alternate viewing endpoints below 350 mm,
+instead of commanding a 700 mm lift. No robot mask, privileged object pose, or
+hard-coded scene waypoint was used in the replay. This checks measured clearance
+and coarse reach, not whole-arm IK or contact in a live rollout.
+
+The [rotated end-to-end rerun](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-12/usb_insert_sonnet55_terra_active_scan_rotated_04)
+did not exercise the new scanner. Several grasp attempts reported jaw-gap changes.
+Two short lifts passed the mechanical test (15.4 mm and 20.8 mm jaw gaps), but
+neither established an in-hand housing/tip pair and later attempts lost the hold.
+The watchdog cut off the trial at 25 minutes (123.06 robot AIC). No port scan or
+guarded seating ran.
+
 ## Dec 10 handoff
 
 - Branch: `tactile_plug_insert`. No rollout is running. `3c5504d` split pickup review from

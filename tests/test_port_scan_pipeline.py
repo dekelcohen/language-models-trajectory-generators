@@ -4,6 +4,7 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
+from api import API
 from touch.port_scan import ScanProgress, scan_port
 from touch.seat_opening import seat_opening
 
@@ -79,6 +80,20 @@ def test_scan_resumes_after_timeout_without_repeating_paid_observation(scan_view
     assert visits == [("near#0", .4), ("near#0", .45)]
 
 
+def test_scan_prioritizes_observed_side_hint_without_excluding_other_sides(scan_views):
+    fp, _, _ = scan_views
+    visits = []
+
+    def observe(view, side):
+        visits.append(side["id"])
+        return {"camera_pos": view["pose"][:3], "hits": []}
+
+    result = scan_port(fp, None, [0, 0, 0], lambda: [.1, .3, .2, 0., 0., 0.],
+                       lambda _: True, observe, .012, time.monotonic() + 10, preferred_sides=("right",))
+    assert visits == ["right", "near"]
+    assert result["coverage"]["far"] == "beyond_reach_xy"
+
+
 def test_scan_retries_blocked_view_only_from_a_changed_start(scan_views):
     fp, _, _ = scan_views
     pose = [.10, .3, .20, 0., 0., 0.]
@@ -110,6 +125,21 @@ def test_scan_rejects_unavailable_route_before_any_motion_or_review(scan_views):
     assert result["coverage"]["near"] == "route_unavailable"
     move.assert_not_called()
     observe.assert_not_called()
+
+
+def test_inspection_requires_an_open_hand_and_does_not_require_a_grasp():
+    api = API.__new__(API)
+    state = {"eef_pos": [.2, .3, .2], "eef_euler": [0., 0., 0.], "base_pos": [0., 0., 0.],
+             "gripper_open": False}
+    api.get_robot_state = Mock(return_value=state)
+    api._scan_pose = Mock(return_value=None)
+    api._scan_cloud = Mock(return_value=None)
+    assert api.scan_opening("chassis", "port", .012, inspection_only=True)["outcome"] == "open_hand_or_calibration_required"
+    api._scan_cloud.assert_not_called()
+    state["gripper_open"] = True
+    assert api.scan_opening("chassis", "port", .012, inspection_only=True)["outcome"] == "device_not_segmented"
+    api._scan_cloud.assert_called_once_with("chassis")
+    api._scan_pose.assert_not_called()
 
 
 @pytest.mark.parametrize("measured, outcome", [(.023, "seated"), (.038, "tool_offset_mismatch")])
