@@ -221,6 +221,11 @@ generic "an object occludes the target" example that uses a different object (e.
 | `port.retention_n` | 12 | 6–20 N (co-tuned with U3) |
 | `port.clearance` | 0.25/0.30 mm | 0.15–0.5 mm |
 
+Dec 12 checkpoint: `PORT_DIR_DEG=148`, `PLUG_YAW_DEG=20` reached a reviewed pickup
+and verified in-hand tip, but stopped on the port-scan transit before contact.
+See the [USB status](../status/usb_insert.md#dec-12-evidence-review-a-held-plug-is-not-yet-a-verified-tool-pose)
+for the chassis and obstacle-cloud replay. This does not pass G3.
+
 #### P6b. Two slots on one face: the right one and a look-alike (try wrong → recover → right)
 
 A human facing a USB port next to an HDMI port often tries the wrong one, feels it does not go

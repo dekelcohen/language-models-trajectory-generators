@@ -23,8 +23,12 @@ metadata:
 
    If depth does not resolve the housing height, use a connector-type height prior checked
    against the close image, never the detection box (it can include the stand or cable).
-   When using a top touch, close the empty gripper and probe down from above the highest
-   observed surface; reject contact on the support or a neighbor. Then retract and open.
+   When using a top touch, close the empty gripper above the highest observed surface and
+   call `move_until_contact([0, 0, -1], max_travel=probe_travel)` with travel bounded by the
+   visible surface and its uncertainty. Read `eef_pos` only if `outcome == "contact"`.
+   A position trajectory ending or stalling is not touch evidence. Reject a contact
+   inconsistent with the visible housing height, such as a contact on the support or
+   a neighbor. Then retract and open.
    Choose fingertip center = touched top minus half the housing height. Pass
    `fingertip_to_command_pose([*center, g["rotation"]])` to the trajectory generator, not
    the raw fingertip point. It applies the calibrated gripper offset. Convert measured

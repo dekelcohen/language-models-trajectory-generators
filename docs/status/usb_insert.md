@@ -7,7 +7,109 @@ Current workflow and worked check examples: [Plug insertion: pickup, in-hand tip
 Door status: see [`open_door.md`](open_door.md) (door:hidden: PyBullet SUCCESS 2/2 on 2026-11-11;
 Genesis SUCCESS 1/1 on 2026-11-12, 71 deg, after the force-limited press / torsional friction fixes).
 
-## Resume on another machine
+## Dec 12 evidence review: a held plug is not yet a verified tool pose
+
+The two Dec 10 long-lift trials both passed an initial pickup review and measured lift, with
+about 16 mm of jaw opening. The main failure was **missing or mislocalized held landmarks**,
+not the lift cap. `include_held=True` disabled the post-pointing gripper filter, but the
+VLM prompt still forbade pointing at a held object. Dec 10 did not log that flag, so the exact
+setting of each historical query is unknown. Several saved pointing overlays are empty;
+other views show only a small dark silhouette partly hidden by the pads. A camera rigidly
+attached to the wrist does not get a new view of a rigidly held part by carrying it elsewhere.
+In an offline Terra replay of long-lift trial 2's wrist frame 80, the old prompt returned
+`[]` for the housing and `[137, 102]` for the tip. With the corrected prompt, Terra returned
+`[128, 103]` for the housing and the same tip pixel. This isolates an improvement in the
+prompt on one frame; the HF PNG has no matching raw depth, so it is not a readiness pass.
+
+| Dec 10 example | What the run could establish | What offline evaluation adds (not policy input) |
+|---|---|---|
+| [Long lift 1](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-10/usb_grasp_aws_sonnet55_terra_long_lift_01) | An early update called `verify_grasp(None, ...)` before recording a verified lift; later pickup review and measured lift passed, but the held landmark pair was missing (`need_housing_and_tip`). See wrist frames 106 and 169. | At the first approved pickup, the tip was about 35 mm horizontally from the fingertip center and 6 mm below it. The tip-to-plug direction was nearly level. Plausible seating geometry, not a loaded-contact test. |
+| [Long lift 2](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-10/usb_grasp_aws_sonnet55_terra_long_lift_02) | The two landmark overlays at step 80 did not provide a usable pair. A later update did pass two points, but the housing failed the near-jaw check (`housing_not_near_jaws`). Review noted a height warning; the next request exceeded the budget reservation. | The tip was about 32 mm ahead of and 3 mm below the fingertip center at both logged endpoints. This was the stronger candidate for seating, but pad clearance under load was never tested. |
+| [Split gate 3](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-10/usb_grasp_aws_sonnet55_terra_split_gate_03) | The old long-lift rejection prevented inspection; initial pickup approval did not persist across later reviews. | The logged tip-to-plug vector was about 36 degrees down from horizontal, beyond the seating helper's 15-degree limit. Not every stable-looking pickup was usable. |
+
+Keep the distinct-landmark, stable-gap, and face-contact checks. Fix the held query, record
+the short measured lift before recovery calls, and if needed try the existing calibrated head
+camera with a crop centered on measured fingertip position. This uses no new detector or
+sensor; it needs the fixed head camera to see the jaws and return valid depth at that range.
+Reused from `tactile`: pinch the housing with pad clearance, distinguish the two ends before
+aligning yaw, and calibrate offset by touching solid face beside the opening. The guarded
+seater already implements the last step; do not restore blind contact to compensate for an
+unseen tip.
+
+The [first Dec 12 diagnostic](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-12/usb_grasp_sonnet55_terra_held_prompt_01)
+showed why enabling held pointing alone is insufficient. At frame 272, Terra marked the
+housing at `(127, 102)` and marked the shadow below it as the tip at `(128, 128)`. The
+3-D pair pointed almost straight down (about 49 mm below the fingertip); the previous
+readiness check accepted it even though seating would reject it. The slip guard then
+confirmed the hold was lost. The first grasp in the same run had also used a raw fingertip
+target as a command pose and closed too low. The follow-up changes enforce the seating
+helper's existing 15-degree tip tilt limit at readiness and expose a calibrated pose-frame
+conversion to the skill. The diagnostic was stopped at its 18-minute wall cap.
+
+The [first full-task run](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-12/usb_insert_sonnet55_terra_live_tip_01)
+closed at the intended height and passed pickup review with a stable 15.7 mm gap. The
+wrist marked a finger as the tip, giving an approximately 45-degree vector that was
+correctly rejected. The fixed head view then returned a near-horizontal pair (3.7 degrees)
+twice; in offline evaluation its tip point was within about 7 mm of the logged tip.
+The estimated housing surface was 18.2 mm from the fingertips, just 2.4 mm outside the
+old 15.8 mm near-jaw limit. Replaying those measured points passes after adding one
+observation-uncertainty margin (3 mm by default) to that distance check. This does not
+relax the stable-gap, slope, face-contact or pad-clearance checks.
+Frame 113 also showed complementary visibility: the wrist returned the housing but no
+tip, and the head returned the tip but no housing. The two good points in the same capture
+were 21 mm apart and nearly level. After initially trying each camera on its own, the policy
+combined the pair and reached the conditional `scan_opening` call. The skill now explicitly
+allows a same-capture cross-camera pair, with no change to depth or calibration requirements.
+
+The next failure was **port-scan transit, before any seating contact**. The first run tried
+to cross at 0.70 m fingertip height; its tilted far-side waypoint kept the fingertip inside
+the approximate reach envelope but put the flange about 0.818 m from the base shoulder.
+The motion guard stopped with a jam while the jaw width was still stable. The scan now
+checks the actual commanded flange path against the conservative Franka envelope before
+transmitting it. The recordings also show a screen-sized laptop segmentation; confirm
+that the fitted low chassis and planned viewpoints are meaningful before attributing a
+failed scan to the port detector.
+
+The [second full-task run](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-12/usb_insert_sonnet55_terra_live_tip_02)
+did not establish readiness. It drove a slow position trajectory down toward the
+table and treated the stopped height as a housing touch without a force-confirmed
+`contact` result. The first low closure was at approximately 11 mm. A 15.8 mm
+jaw gap momentarily passed the lift check, but the landmark vector failed the tilt
+check; subsequent attempts showed `jaw_gap_changed` or missing landmarks. Offline
+state confirms the plug was lost, so retries at the old location could not recover it.
+No opening scan or guarded seating ran. The watchdog stopped the trial at 24 minutes
+(96.85 robot AIC). The skill now calls for bounded `move_until_contact` travel, a
+reported `contact` outcome, and a cross-check against the visible housing height.
+
+The [rotated third run](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-12/usb_insert_sonnet55_terra_rotated_03)
+used a 148-degree port heading and a 20-degree plug yaw offset. Sonnet used an
+actual guarded top probe (`contact` at 4.5 N). Pickup passed review, with a 15.8 mm
+jaw gap after the test lift. The wrist/head reacquisition later logged `held tip: ready`
+explicitly and entered the scan. The first proposed transit raised the fingertip
+to about 0.636 m (commanded flange z about 0.696 m); it tripped the jam guard while
+the gap was still 15.8 mm. No port was confirmed and no guarded seating ran.
+The watchdog stopped the trial at 23 minutes (123.25 robot AIC).
+
+The rotated run separates two scanner problems. Moondream included the lid in the
+chassis mask despite the explicit exclusion, so its projected footprint had a
+height range of 53-344 mm. On saved calibrated RGB-D, fitting only the low deck
+band reduced the range to about 53-80 mm, but the full obstacle cloud still set
+the transit to about 0.70 m. The nearby returns above 0.50 m project to the arm
+region at the top of the head image; there was no robot-exclusion mask for that
+capture. Do not treat either lowering the target band or raising the transit
+clearance alone as a fix. Refit the low horizontal chassis with depth support,
+exclude only verified self-returns using robot geometry and measured joints (or a
+validated self-mask), and check a lateral approach against the remaining measured
+obstacles and flange path. Replay this captured scan before paying for more trials.
+Neither replay changed the live controller or used simulator object poses.
+
+Campaign result: two of three full-task rollouts reached in-hand readiness and the
+port scan; zero confirmed an opening or began guarded seating. The grasp-only
+diagnostic and three full-task rollouts used 408.18 robot AIC in the campaign ledger
+(about 797 AIC including the coding session at the final rollout cutoff). Do not
+count the pickup probe or port-scan motions as insertion attempts.
+
+## Dec 10 handoff
 
 - Branch: `tactile_plug_insert`. No rollout is running. `3c5504d` split pickup review from
   insertion readiness; `8e72688` made oversized connector lifts advisory. The focused
@@ -353,7 +455,7 @@ Remaining ideas: one VLM call for port + edge; fewer rows when z is confident; a
 6. Eval: s2 reported seated at 8.8 mm, under the 10 mm success threshold (VERIFY uses 7 mm advance).
 
 ## Runs index
-- 2026-11-12: `outputs/2026-11-12/plug_usba_{sonnet_s1,sonnet_s2,sonnet_s3,opus_o1}_*` (HF `rollouts/2026-11-12/`).
+- 2026-11-12: archived `plug_usba_{sonnet_s1,sonnet_s2,sonnet_s3,opus_o1}_*` runs in [HF `rollouts/2026-11-12/`](../../outputs/2026-11-12/HF_LINK.md).
 - 2026-11-10/11: HF `rollouts/2026-11-10/`, `rollouts/2026-11-11/`.
 - 2026-11-02 to 05: local `outputs/2026-11-0{2..5}/` (not on HF yet). Harness: `outputs/touch/e2e_*`.
 
