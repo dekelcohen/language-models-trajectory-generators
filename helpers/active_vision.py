@@ -53,6 +53,7 @@ class ViewScan:
     max_views: int
     attempts: dict = field(default_factory=dict)
     evidence: dict = field(default_factory=dict)
+    final_outcome: str | None = None
 
     def run(self, views, goals, capture, review):
         """Check measured geometry before VLM review, retain each accepted goal's snapshot."""
@@ -79,12 +80,15 @@ class ViewScan:
             frame["accepted_goals"] = [name for name in eligible if name in accepted]
             for name in frame["accepted_goals"]:
                 self.evidence[name] = frame
-        outcome = self._stop(goals) or "needs_views"
+        self.final_outcome = self._stop(goals)
+        outcome = self.final_outcome or "needs_views"
         return {"outcome": outcome, "evidence": dict(self.evidence),
                 "remaining": [name for name in goals if name not in self.evidence],
                 "attempts": list(self.attempts.values())}
 
     def _stop(self, goals):
+        if self.final_outcome is not None:
+            return self.final_outcome
         if all(name in self.evidence for name in goals):
             return "satisfied"
         if time.monotonic() >= self.deadline:

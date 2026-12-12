@@ -857,9 +857,11 @@ class API:
             self._active_view_scans = {}
             self._active_view_snapshot = 0
         scan_id = scan_id.strip().casefold()
-        spec = (object_name.strip(), target.tolist(), normalized)
+        spec = (object_name.strip().casefold(), target.tolist(), normalized)
         if scan_id not in self._active_view_scans:
-            self._active_view_scans[scan_id] = (spec, ViewScan(time.monotonic() + wall_budget_s, max_views))
+            entry = next((entry for entry in self._active_view_scans.values() if entry[0] == spec), None)
+            self._active_view_scans[scan_id] = (entry if entry is not None else
+                                                (spec, ViewScan(time.monotonic() + wall_budget_s, max_views)))
         original, scan = self._active_view_scans[scan_id]
         if original != spec:
             raise ValueError("a scan ID refers to one fixed target and set of goals")
@@ -1041,36 +1043,52 @@ class API:
         self._capture_head_image_and_depth()
         cam_pos, cam_q = self.wrist_camera_position, self.wrist_camera_orientation_q
         info = (self.cam_info or {}).get("wrist") or {}
-        if cam_pos is None or info.get("viewMatrix") is None:
+
+        def skipped(reason):
+            pos = np.round(cam_pos, 3).tolist() if cam_pos is not None else None
+            self.logger.info(PROGRESS + f"[port scan] {view['mode']} {view['id']} "
+                             f"step={self.trajectory_step} eye={pos}: {reason}" + ENDC)
             return None
+
+        if cam_pos is None or info.get("viewMatrix") is None:
+            return skipped("uncalibrated_camera")
         target = np.asarray(view["target"])
         if (np.asarray(cam_pos) - target) @ np.asarray(side["normal"]) <= 0:
-            return None
+            return skipped("behind_requested_face")
         depth_path = os.path.splitext(config.depth_image_wrist_path)[0] + ".npy"
         if not os.path.exists(depth_path):
-            return None
+            return skipped("missing_depth")
         depth = np.load(depth_path)
         h, w = depth.shape
         _, _, proj, view_matrix = utils.get_intrinsics_extrinsics(h, "wrist", cam_pos, cam_q, self.cam_info)
-        if proj is None:
-            return None
+        if proj is None or view_matrix is None:
+            return skipped("uncalibrated_camera")
         tangent = np.asarray(side["tangent"])
         visible = False
+        projected = 0
+        errors = []
         for p in (target, target + .25 * side["length"] * tangent, target - .25 * side["length"] * tangent):
             clip = proj @ view_matrix @ np.r_[p, 1.]
-            if clip[3] <= 0 or np.any(abs(clip[:3] / clip[3]) >= .95):
+            # The image margin is lateral only; perspective depth is nonlinear.
+            if (not np.isfinite(clip).all() or clip[3] <= 0 or abs(clip[2]) >= clip[3]
+                    or np.any(abs(clip[:2]) >= .95 * clip[3])):
                 continue
+            projected += 1
             u, v = utils.project_3d_world_pos_to_2d_pixel(cam_pos, cam_q, "wrist", (w, h), p, self.cam_info)
             z, _ = utils.sample_surface_depth(depth, u, v)
             if z is None:
                 continue
             surface = np.asarray(utils.get_world_point_world_frame(
                 cam_pos, cam_q, "wrist", (w, h), [u, v, z], cam_info=self.cam_info)).reshape(-1)[:3]
-            if np.linalg.norm(surface - p) <= .03:
+            errors.append(float(np.linalg.norm(surface - p)))
+            if errors[-1] <= .03:
                 visible = True
                 break
         if not visible:
-            return None
+            if not projected:
+                return skipped("face_out_of_frame")
+            return skipped(f"face_not_depth_verified; projected={projected}, "
+                           f"closest_error_m={min(errors, default=float('inf')):.3f}")
         hits = self.locate_with_wrist_camera(description, capture=False)
         return {"camera_pos": list(cam_pos), "hits": hits}
 

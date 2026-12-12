@@ -43,6 +43,9 @@ def test_geometry_and_visual_review_both_gate_completion(monkeypatch, tmp_path):
     api.focus_wrist_camera.assert_called_once()
     api._capture_head_image_and_depth.assert_called_once()
     assert [list(c.args[2]) for c in api._review_active_snapshot.call_args_list] == [["top"], ["side"]]
+    same = api.inspect_views("renamed-plug", "USB plug", [0., 0., 0.], goals, [head_view])
+    assert same == result
+    api._capture_head_image_and_depth.assert_called_once()
 
 
 def test_view_limit_and_timeout_do_not_start_extra_capture(monkeypatch):
@@ -54,6 +57,7 @@ def test_view_limit_and_timeout_do_not_start_extra_capture(monkeypatch):
     review = Mock(return_value=[])
     scan = ViewScan(5., 1)
     assert scan.run(views, goals, capture, review)["outcome"] == "view_limit"
+    clock = 5.
     assert scan.run(views[::-1], goals, capture, review)["outcome"] == "view_limit"
     capture.assert_called_once()
     review.assert_called_once()
@@ -64,6 +68,7 @@ def test_view_limit_and_timeout_do_not_start_extra_capture(monkeypatch):
         return {"outcome": "captured", "elevation_deg": 80}
 
     review.reset_mock()
+    clock = 0.
     scan = ViewScan(5., 3)
     result = scan.run(views, goals, late_capture, review)
     assert result["outcome"] == "timeout" and len(result["attempts"]) == 1

@@ -136,6 +136,36 @@ neither established an in-hand housing/tip pair and later attempts lost the hold
 The watchdog cut off the trial at 25 minutes (123.06 robot AIC). No port scan or
 guarded seating ran.
 
+The [top-and-side photo trial](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-12/usb_active_vision_sonnet55_terra_top_side_01)
+saved wrist snapshots but accepted neither requested view (13.55 min, 105.52 robot AIC).
+Nominal 90-degree hand poses gave measured camera elevations of only about 48-49 degrees.
+Side attempts at about 6-10 degrees were too wide or occluded, or the motion stalled.
+The virtual wrist view follows the tool with pullback, lateral and world-vertical offsets;
+commanded hand tilt is not the camera-to-target elevation. Keep the requested view
+criteria and check the calibrated view. Unchanged target and goal specifications now
+share the same terminal result even when the policy renames the scan ID.
+
+The [open-hand port trial](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-12/usb_active_vision_sonnet55_terra_port_only_01)
+isolated the scanner from pickup (9.37 min, 53.94 robot AIC). It measured a
+337 x 280 mm chassis at 53-78 mm above the world origin. The highest command was
+544 mm, at the initial hover height, and the next two transits stayed below 338 mm.
+Left and near were `not_visible` before any Terra port query; right stalled during
+motion, and far was rejected by the reach checks. `safe_z=0.7` in the result was a
+reported clearance bound, not a commanded lift. This is a line-of-sight and reach
+failure, not evidence that the port is absent. No pickup or seating was attempted.
+
+Two deterministic diagnostics bypassed the policy. The [first replay](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-12/usb_active_vision_port_visibility_02)
+stopped at `low_deck_unresolved` with a different segmentation request. The
+[second replay](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-12/usb_active_vision_port_visibility_03)
+reused the original request, reached the left view, and logged `face_out_of_frame`.
+Reconstructing its camera projection puts the nominal face center at roughly
+`(0.39, -0.38, 0.971)` in normalized clip coordinates. It was well inside the image;
+the 5% image margin was mistakenly also applied to nonlinear depth. With a 1 cm
+near plane, this clipped observations beyond about 0.4 m even with a 100 m far plane.
+The scanner now applies the margin only to image X/Y and keeps the actual near/far
+clip planes. The outward-face, depth agreement, and distinct-view checks are unchanged.
+No new camera, detector, or privileged geometry is used.
+
 ## Dec 10 handoff
 
 - Branch: `tactile_plug_insert`. No rollout is running. `3c5504d` split pickup review from

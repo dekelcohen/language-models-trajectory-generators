@@ -142,6 +142,62 @@ def test_inspection_requires_an_open_hand_and_does_not_require_a_grasp():
     api._scan_pose.assert_not_called()
 
 
+@pytest.mark.parametrize(("eye", "target", "reason"), [
+    ([-1., 0., 0.], [0., 0., 0.], "behind_requested_face"),
+    ([2., 0., 0.], [1.5, 0., 0.], "face_out_of_frame"),
+    ([2., 0., 0.], [0., 0., 0.], "face_not_depth_verified; projected=3, closest_error_m=0.100"),
+])
+def test_opening_visibility_logs_rejection_without_pointing(monkeypatch, eye, target, reason):
+    api = API.__new__(API)
+    api.logger = Mock()
+    api.trajectory_step = 4
+    api.wrist_camera_position = eye
+    api.wrist_camera_orientation_q = [0., 0., 0., 1.]
+    api.cam_info = {"wrist": {"viewMatrix": np.eye(4)}}
+    api._capture_head_image_and_depth = Mock()
+    api.locate_with_wrist_camera = Mock()
+    monkeypatch.setattr("api.os.path.exists", lambda _: True)
+    monkeypatch.setattr("api.np.load", lambda _: np.zeros((8, 8)))
+    monkeypatch.setattr("api.utils.get_intrinsics_extrinsics", lambda *a: (None, None, np.eye(4), np.eye(4)))
+    monkeypatch.setattr("api.utils.project_3d_world_pos_to_2d_pixel", lambda *a: (4, 4))
+    monkeypatch.setattr("api.utils.sample_surface_depth", lambda *a: (.1, None))
+    monkeypatch.setattr("api.utils.get_world_point_world_frame", lambda *a, **kw: [0., 0., .1])
+    view = {"mode": "overview", "id": "near#0", "target": target}
+    side = {"normal": [1., 0., 0.], "tangent": [0., 1., 0.], "length": .20}
+
+    assert api._observe_opening(view, side, "port") is None
+    assert f"overview near#0 step=4 eye={eye}: {reason}" in api.logger.info.call_args.args[0]
+    api.locate_with_wrist_camera.assert_not_called()
+
+
+def test_opening_in_frame_beyond_artificial_ndc_depth_limit(monkeypatch):
+    api = API.__new__(API)
+    api.logger = Mock()
+    api.trajectory_step = 4
+    api.wrist_camera_position = [0., 0., 0.]
+    api.wrist_camera_orientation_q = [0., 0., 0., 1.]
+    api.cam_info = {"wrist": {"viewMatrix": np.eye(4)}}
+    api._capture_head_image_and_depth = Mock()
+    api.locate_with_wrist_camera = Mock(return_value=[])
+    target = [0., 0., -.6]
+    near, far = .01, 100.
+    proj = np.array([[1.73, 0., 0., 0.], [0., 1.73, 0., 0.],
+                     [0., 0., -(far + near) / (far - near), -2 * near * far / (far - near)],
+                     [0., 0., -1., 0.]])
+    monkeypatch.setattr("api.os.path.exists", lambda _: True)
+    monkeypatch.setattr("api.np.load", lambda _: np.full((8, 8), .6))
+    monkeypatch.setattr("api.utils.get_intrinsics_extrinsics", lambda *a: (None, None, proj, np.eye(4)))
+    monkeypatch.setattr("api.utils.project_3d_world_pos_to_2d_pixel", lambda *a: (4, 4))
+    monkeypatch.setattr("api.utils.sample_surface_depth", lambda *a: (.6, None))
+    monkeypatch.setattr("api.utils.get_world_point_world_frame", lambda *a, **kw: target)
+    side = {"normal": [0., 0., 1.], "tangent": [0., 1., 0.], "length": .20}
+
+    view = {"mode": "overview", "id": "near#0", "target": target}
+    assert api._observe_opening(view, side, "port") == {
+        "camera_pos": api.wrist_camera_position, "hits": []}
+    api.locate_with_wrist_camera.assert_called_once_with("port", capture=False)
+
+
 @pytest.mark.parametrize("measured, outcome", [(.023, "seated"), (.038, "tool_offset_mismatch")])
 def test_guarded_contact_refines_tip_offset_or_stops_before_inserting(measured, outcome):
     port = [.3, .4, .10]

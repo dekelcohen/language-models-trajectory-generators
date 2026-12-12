@@ -59,9 +59,11 @@ metadata:
    print(result)
    ```
    Bearings are world-XY angles from the target toward a clear camera position, in radians.
-   Elevation is degrees above horizontal; stand-off is in metres. A near-horizontal request
-   might not leave clearance to move the hand; report any unmet angle instead of claiming
-   a top view is a side view. Do not send wrist candidates without an observed clear
+   Elevation is degrees above horizontal; stand-off is in metres. The commanded hand
+   angle is not proof of camera elevation: use live camera pose and target projection,
+   especially when the wrist camera is offset. A near-horizontal shot might not leave
+   clearance for the hand; report an unmet angle instead of relabeling or weakening the
+   requirement. Do not send wrist candidates without an observed clear
    transit. If the hand is holding a part, use the task-specific scan that preserves it.
 4. **Stop or adapt once.** Stop immediately at `satisfied`, `timeout`, or `view_limit`.
    On `needs_views`, add only a distinct viewpoint addressing a remaining requirement;
