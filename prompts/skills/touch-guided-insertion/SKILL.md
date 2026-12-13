@@ -29,7 +29,9 @@ metadata:
    A position trajectory ending or stalling is not touch evidence. Reject a contact
    inconsistent with the visible housing height, such as a contact on the support or
    a neighbor. Then retract and open.
-   Choose fingertip center = touched top minus half the housing height. Pass
+   Choose fingertip center = touched top minus half the housing's **vertical thickness**
+   (not its width or length). Check that the target height lies within the housing and
+   above its support. Pass
    `fingertip_to_command_pose([*center, g["rotation"]])` to the trajectory generator, not
    the raw fingertip point. It applies the calibrated gripper offset. Convert measured
    fingertip start poses the same way, but never convert `execute_trajectory`'s `pose`
