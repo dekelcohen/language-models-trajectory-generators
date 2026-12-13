@@ -178,6 +178,28 @@ side, not the clip-depth cutoff. Calibrate view planning against the camera opti
 pose, not the hand, and validate two agreeing views in open-hand mode before paying
 for more full-task trials. The open-hand trial and diagnostics attempted no insertion.
 
+## Dec 13 connector generalization
+
+Ran the same full policy, without changing the skill between trials, on the
+reference Genesis laptop with either a [USB-C][usb-c-generalization] or an
+[HDMI][hdmi-generalization] plug. Both passed the initial measured test lift,
+but neither supplied a verified held tip, reached the port scan, or attempted
+seating. Port localization on these connector types remains untested.
+
+| Connector | What stopped the run |
+|---|---|
+| USB-C | The first closure was 24 mm below the measured housing top. The measured lift passed with an 11.9 mm gap, but the held-tip check rejected the tilted estimate and the plug slipped during the next lift. Recovery found the support, not a confirmed plug. |
+| HDMI | The first lift passed with a 19.6 mm gap but no usable held landmark pair. During carry, the slip guard stopped motion; the plug was still near the hand but had pivoted. A later regrasp failed `jaw_gap_changed`. |
+
+The only follow-up change clarifies the pickup target in the skill: use half
+the housing's vertical thickness and check that the target is within the body
+and above its support. It was not rerun. The grasp and seating gates are
+unchanged. The watchdog stopped both trials after roughly 15 minutes of
+logged progress; an elapsed-clock jump made its wall counter unreliable.
+
+[usb-c-generalization]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_c_insert_generalization
+[hdmi-generalization]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/hdmi_insert_generalization
+
 ## Dec 13 optical scan follow-up
 
 Port scan planning now uses the calibrated wrist optics and checks the actual face
