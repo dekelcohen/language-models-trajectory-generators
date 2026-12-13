@@ -236,6 +236,59 @@ Held scans now budget the existing 15 mm arrival tolerance on top of the
 nominal 50 mm hand clearance during view planning and route preflight.
 Open-hand scan clearance is unchanged. The watchdog ended run 11 at 22 minutes.
 
+[Rotated policy run 12][usb-optical-12] tested the updated build, but reached
+its 20-minute wall cap during pickup retries. It did not reach the scanner,
+so it neither validates nor disproves the held-scan clearance change.
+
+Three short scripted diagnostics used the same live cameras and grasp guards,
+without generated trajectory code. [Run 13][usb-optical-13] stopped at an
+oversized pickup mask. [Run 14][usb-optical-14] found the reference housing,
+but the wrist tip hit landed on the support. [Run 15][usb-optical-15] resolved
+both pickup landmarks in the rotated scene, but the wrist mask did not give
+enough depth support for the housing width. Replay of that capture found a
+16.1 mm cross-section in calibrated head depth near the wrist housing hit.
+None of these three diagnostics closed on the plug or attempted seating.
+
+[Rotated diagnostic 16][usb-optical-16] used that depth cross-section method
+live and passed the guarded pickup and measured lift, with a 15.8 mm jaw gap.
+The fixed head camera returned no usable held housing/tip pair at the initial
+yaw or two alternate yaws. Inspection stopped with `need_housing_and_tip`;
+neither the opening scan nor seating ran.
+
+[Reference diagnostic 17][usb-optical-17] passed the same pickup and test lift
+with a 16.0 mm gap. A side-on head view based on the observed plug axis and
+calibrated camera position returned both points at each of two opposite
+yaws. The measured pairs pointed down by about 19 and 32 degrees. Both
+failed the existing 15-degree readiness limit; there was no scan or seating.
+The images resolve the housing and mating end, but do not establish how much
+of the measured tilt came from the grasp versus the few-pixel depth samples.
+
+[Rotated diagnostic 18][usb-optical-18] used the same side-on inspection and
+reached `held tip: ready`. It completed both close-view transits with the
+updated clearance, but both views returned the true opening and a neighboring
+look-alike about 24 mm apart. Offline comparison puts the true close clicks
+within 3 mm of the port, while the overview click was about 27 mm away.
+The scanner correctly returned `unconfirmed` instead of picking one of the
+two repeatable clusters; replaying the three saved RGB-D views reproduced
+the rejection. No seating ran. These two completed transits do not
+validate every held route: the subsequent far-side search stalled.
+
+[Rotated diagnostic 19][usb-optical-19] kept the side-on inspection and
+tested a more specific connector-shape description in the session harness
+only. The held tip was ready, but the overview chose the neighboring
+look-alike (about 22 mm from the true opening). The first close transit
+tripped the jam guard shortly after descending from the overview. The jaw
+gap was still about 16 mm when the guard cleared the grasp record, and the
+scan returned `grasp_unavailable`. The responsible collision pair is
+unknown. The 65 mm hand/face margin alone did not prevent that jam.
+
+The campaign verified opening localization in both layouts with an open
+gripper and recovered a held-run opening on offline replay. No Dec 13 run
+confirmed the opening with a live verified grasp or entered guarded seating.
+The next blocker is distinguishing adjacent cutouts without risking another
+close transit off an isolated look-alike. No repository prompts or skills
+were changed.
+
 [usb-optical-01]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_optical_scan_rotated_01
 [usb-optical-03]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_optical_scan_rotated_whole_laptop_03
 [usb-optical-06]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_optical_scan_rotated_local_face_06
@@ -244,6 +297,14 @@ Open-hand scan clearance is unchanged. The watchdog ended run 11 at 22 minutes.
 [usb-optical-09]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_optical_scan_reference_distinct_slots_09
 [usb-optical-10]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_insert_rotated_depth_filter_10
 [usb-optical-11]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_insert_rotated_continuous_wrist_11
+[usb-optical-12]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_insert_rotated_clearance_margin_12
+[usb-optical-13]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_insert_reference_held_diagnostic_13
+[usb-optical-14]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_insert_reference_held_diagnostic_14
+[usb-optical-15]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_insert_rotated_held_diagnostic_15
+[usb-optical-16]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_insert_rotated_depth_section_16
+[usb-optical-17]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_insert_reference_depth_section_17
+[usb-optical-18]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_insert_rotated_head_profile_18
+[usb-optical-19]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_insert_rotated_receptacle_shape_19
 
 ## Dec 10 handoff
 
