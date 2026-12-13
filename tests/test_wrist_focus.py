@@ -9,7 +9,7 @@ import config
 from api import API, wrist_locate_prompt
 from sim_adapter.camera_math import gl_projection_matrix
 from sim_adapter.transforms import approach_axis_from_euler
-from touch.wrist_focus import centering_shift, crop_box, full_frame_pixel
+from touch.wrist_focus import centering_shift, crop_box, full_frame_pixel, hits_near_jaws
 
 
 def test_centering_shift_uses_camera_axes_and_does_not_change_range():
@@ -26,6 +26,12 @@ def test_crop_near_image_edge_retains_scale_and_source_coordinates():
     box = crop_box(size, (10, 112), zoom=2)
     assert box == (0, 60, 100, 120)
     assert full_frame_pixel((99.5, 59.5), box, size) == pytest.approx((49.5, 89.5))
+
+
+def test_port_behind_jaws_is_not_discarded_by_pixel_overlap():
+    plug = {"pixel": [122, 115], "position": [.41, .20, .09]}
+    port = {"pixel": [122, 115], "position": [.58, .20, .04]}
+    assert hits_near_jaws([plug, port], [115, 115], 25, [.40, .20, .09], .04) == [plug]
 
 
 def test_focus_moves_at_clearance_then_compensates_for_camera_offset(tmp_path, monkeypatch):

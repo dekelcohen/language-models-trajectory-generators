@@ -30,3 +30,9 @@ def full_frame_pixel(pixel, crop, size):
     u, v = pixel
     return (x + (u + .5) * (r - x) / w - .5,
             y + (v + .5) * (b - y) / h - .5)
+
+
+def hits_near_jaws(hits, pixel, pixel_radius, fingertips, radius_m=None):
+    """Keep the old image exclusion unless a calibrated held-object extent is available."""
+    return [h for h in hits if np.linalg.norm(np.subtract(h["pixel"], pixel)) <= pixel_radius
+            and (radius_m is None or np.linalg.norm(np.subtract(h["position"], fingertips)) <= radius_m)]

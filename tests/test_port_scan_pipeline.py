@@ -80,6 +80,37 @@ def test_scan_resumes_after_timeout_without_repeating_paid_observation(scan_view
     assert visits == [("near#0", .4), ("near#0", .45)]
 
 
+def test_off_plane_hit_can_aim_close_view_but_not_confirm(scan_views):
+    fp, target, _ = scan_views
+    visits = []
+
+    def observe(view, side):
+        visits.append(view["pose"][1])
+        return dict(camera_pos=view["pose"][:3], hits=[
+            {"position": [target[0] - .02, *target[1:]]}] if side["id"] == "near" else [])
+
+    result = scan_port(fp, None, [0, 0, 0], lambda: [.1, .3, .2, 0., 0., 0.],
+                       lambda _: True, observe, .012, time.monotonic() + 10)
+    assert visits[:2] == [.4, .45]
+    assert result["outcome"] != "confirmed"
+
+
+def test_off_plane_hit_with_independent_depth_fits_updates_approach_axis(scan_views):
+    fp, target, plan = scan_views
+    position = [target[0] - .025, *target[1:]]
+    face = {"center": position, "normal": [-.8, .6, 0.]}
+
+    def observe(view, side):
+        hits = [{"position": position, "face": face}] if side["id"] == "near" else []
+        return dict(camera_pos=view["pose"][:3], hits=hits)
+
+    result = scan_port(fp, None, [0, 0, 0], lambda: [.1, .3, .2, 0., 0., 0.],
+                       lambda _: True, observe, .012, time.monotonic() + 10)
+    assert plan.call_args.kwargs["focus_face"] == face
+    assert result["outcome"] == "confirmed"
+    assert result["opening"]["axis"] == [.8, -.6, 0.]
+
+
 def test_scan_prioritizes_observed_side_hint_without_excluding_other_sides(scan_views):
     fp, _, _ = scan_views
     visits = []
@@ -127,6 +158,44 @@ def test_scan_rejects_unavailable_route_before_any_motion_or_review(scan_views):
     observe.assert_not_called()
 
 
+def test_held_scan_margin_routes_around_a_corner_that_only_clears_the_nominal_hand(scan_views):
+    fp, _, plan = scan_views
+    fp.update(z_top=.23)
+    planned = plan("footprint")
+    near = planned["views"][0]
+    near["pose"] = [.38, .14, .20, 0., 0., 0.]
+    plan.side_effect = None
+    plan.return_value = dict(planned, views=[near])
+    start = [.14, .38, .20, 0., 0., 0.]
+    move, observe = Mock(return_value=True), Mock(return_value={"camera_pos": start[:3], "hits": []})
+
+    def run(radius):
+        return scan_port(fp, None, [0., 0., 0.], lambda: start[:], move, observe,
+                         .012, time.monotonic() + 10, hand_radius=radius)
+
+    assert run(.05)["coverage"]["near"] == "observed"
+    assert [call.args[0][2] for call in move.call_args_list] == [.20]
+    move.reset_mock()
+    assert run(.065)["coverage"]["near"] == "observed"
+    assert [call.args[0][2] for call in move.call_args_list] == [.30, .30, .20]
+
+
+def test_scan_uses_a_framed_alternative_only_if_primary_route_blocked(scan_views):
+    fp, _, plan = scan_views
+    overview = plan()
+    view = overview["views"][0]
+    alternative = {**view, "pose": [.2, .4, .20, 0., 0., 0.]}
+    view["alternatives"] = [alternative]
+    start = [.1, .3, .2, 0., 0., 0.]
+    transit = Mock(side_effect=lambda _, pose: [pose] if pose == alternative["pose"] else None)
+    observe = Mock(return_value=dict(camera_pos=alternative["pose"][:3], hits=[]))
+    result = scan_port(fp, None, [0, 0, 0], lambda: start, lambda _: True, observe, .012,
+                       time.monotonic() + 10, transit=transit)
+    assert result["coverage"]["near"] == "observed"
+    assert [call.args[1] for call in transit.call_args_list[:2]] == [view["pose"], alternative["pose"]]
+    observe.assert_called_once_with(alternative, overview["sides"][0])
+
+
 def test_inspection_requires_an_open_hand_and_does_not_require_a_grasp():
     api = API.__new__(API)
     state = {"eef_pos": [.2, .3, .2], "eef_euler": [0., 0., 0.], "base_pos": [0., 0., 0.],
@@ -140,6 +209,17 @@ def test_inspection_requires_an_open_hand_and_does_not_require_a_grasp():
     assert api.scan_opening("chassis", "port", .012, inspection_only=True)["outcome"] == "device_not_segmented"
     api._scan_cloud.assert_called_once_with("chassis")
     api._scan_pose.assert_not_called()
+
+
+def test_occluded_head_deck_tries_wrist_once():
+    api = API.__new__(API)
+    api.get_robot_state = Mock(return_value={"eef_pos": [.2, .3, .2], "eef_euler": [0., 0., 0.],
+                                             "base_pos": [0., 0., 0.], "gripper_open": True})
+    api._scan_cloud = Mock(side_effect=[(np.empty((0, 3)), None, None), None])
+    result = api.scan_opening("chassis", "port", .012, inspection_only=True, low_deck=True)
+    assert result == {"outcome": "footprint_unavailable", "reason": "too_few_points"}
+    assert [(call.args, call.kwargs) for call in api._scan_cloud.call_args_list] == [
+        (("chassis",), {}), (("chassis",), {"camera": "wrist"})]
 
 
 @pytest.mark.parametrize(("eye", "target", "reason"), [

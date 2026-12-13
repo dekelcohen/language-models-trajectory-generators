@@ -178,6 +178,73 @@ side, not the clip-depth cutoff. Calibrate view planning against the camera opti
 pose, not the hand, and validate two agreeing views in open-hand mode before paying
 for more full-task trials. The open-hand trial and diagnostics attempted no insertion.
 
+## Dec 13 optical scan follow-up
+
+Port scan planning now uses the calibrated wrist optics and checks the actual face
+framing before asking for a point. It still checks the swept hand route and requires
+two distinct, agreeing observations before seating. The [first rotated replay][usb-optical-01]
+centered the measured face and Terra pointed within four pixels of the USB opening
+(offline evaluation). A [broader segmentation replay][usb-optical-03] still fit the
+wrong face normal from the partially visible chassis, and two pointing hits did not
+pass the face gate. Local vertical-plane fits on the saved wrist depth recovered
+the face orientation without changing the segmentation prompt or adding a sensor.
+The [next rotated replay][usb-optical-06] confirmed the opening in two wrist views
+and stopped without visiting another face. Offline error was 5.6 mm at the port
+center and about 0.4 degrees in the insertion axis; ground truth was not used for
+planning or confirmation. No contact or pickup was attempted in this replay.
+
+On the reference bench the lid hid the deck in the head view. The wrist fallback
+recovered a visible side, but the [initial fallback replay][usb-optical-07] chose a
+look-alike 27 mm from the actual opening. The scanner now asks for an isolated
+vote when both views propose multiple slots and rejects competing supported
+clusters. Replaying the saved RGB-D preserves the rotated confirmation and
+rejects the reference false match. A [fresh reference replay][usb-optical-09]
+confirmed the correct slot with a 2.0 mm center error and 1.0 degree axis error
+in offline evaluation.
+
+[Full rotated run 08][usb-optical-08] passed pickup review and verified the held tip. The old
+image-only jaw filter dropped two close-view hits, including one 2.1 mm from
+the true opening in offline evaluation. Both projected near the gripper but
+measured 81-86 mm away in 3D. Port scans now use measured depth to distinguish
+hits on the held plug from background hits; ordinary wrist pointing keeps
+its existing filter. Replaying all three saved views retains the real-port
+hit. The two close views independently localize it within half a port width;
+the less precise overview also supports a look-alike. The scanner can now
+resolve this case using the close pair plus an independent overview vote,
+but still rejects competing close pairs. On saved RGB-D this confirms run
+08's opening within 2.2 mm and still rejects run 07's false match. The live
+run 08 timed out during the scan and lost the grasp on a resumed transit;
+the replay did not attempt seating. The watchdog ended the live run at 24 minutes.
+
+[Rotated run 10][usb-optical-10] passed pickup review but did not localize the held tip. It lost
+the grasp on its first overview-to-close transit: the scan commanded a
+161.5-degree change in hand orientation, the motion guard saw a load spike,
+and the jaws closed on air. The virtual look-at camera
+does not rotate around the tool's approach axis with the hand. Before route
+preflight the scanner now picks the nearer of the two equivalent jaw
+orientations for that camera; the recorded transition drops to 29.3 degrees
+without changing the camera view. A rigid camera retains its calibrated pose.
+The watchdog ended run 10 at 24 minutes; there was no seating attempt.
+
+[Rotated run 11][usb-optical-11] verified the held tip after changing the
+inspection angle. It reached the overview without a wrist flip, but the
+pointing model selected a look-alike and the motion guard stopped a later
+close-view transit. The jaws remained at 15.7 mm at the stop; the guard
+invalidated the grasp record, so there was no seating. Offline reconstruction
+of the failed goal found only 52.8 mm clearance from the measured face.
+Held scans now budget the existing 15 mm arrival tolerance on top of the
+nominal 50 mm hand clearance during view planning and route preflight.
+Open-hand scan clearance is unchanged. The watchdog ended run 11 at 22 minutes.
+
+[usb-optical-01]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_optical_scan_rotated_01
+[usb-optical-03]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_optical_scan_rotated_whole_laptop_03
+[usb-optical-06]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_optical_scan_rotated_local_face_06
+[usb-optical-07]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_optical_scan_reference_wrist_deck_07
+[usb-optical-08]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_insert_rotated_optical_scan_08
+[usb-optical-09]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_optical_scan_reference_distinct_slots_09
+[usb-optical-10]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_insert_rotated_depth_filter_10
+[usb-optical-11]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_insert_rotated_continuous_wrist_11
+
 ## Dec 10 handoff
 
 - Branch: `tactile_plug_insert`. No rollout is running. `3c5504d` split pickup review from

@@ -12,6 +12,18 @@ import numpy as np
 from sim_adapter.base import DEPTH_LINEAR_METRIC, DEPTH_OPENGL
 
 
+def virtual_wrist_look_at(link_position, approach, calibration):
+    """Eye and aim for the virtual wrist camera's calibrated, non-rigid mount."""
+    link_position, approach = np.asarray(link_position), np.asarray(approach)
+    up = np.array([0., 0., 1.])
+    right = np.cross(approach, up)
+    norm = np.linalg.norm(right)
+    right = right / norm if norm > 1e-3 else np.array([1., 0., 0.])
+    eye = (link_position - calibration["pullback"] * approach
+           + calibration["up_shift"] * up + calibration["lateral_shift"] * right)
+    return eye, link_position + calibration["look_ahead"] * approach
+
+
 def spherical_camera_pose(target, distance, yaw_deg, pitch_deg):
     """Return (camera_position, camera_orientation_euler) for PyBullet's
     yaw/pitch spherical camera convention.

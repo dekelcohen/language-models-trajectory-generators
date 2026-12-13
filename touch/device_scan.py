@@ -342,7 +342,7 @@ def plan_side_views(footprint, arm_base, ee_pose=None, *, mode="overview", sides
                     min_face_clear_m=0.05, min_table_clear_m=0.03, hand_radius_m=0.05,
                     hand_length_m=0.12, los_exclude_m=0.03, los_radius_m=0.012, los_min_points=5,
                     adapt=True, elevation_steps_deg=(0.0, 15.0, 30.0), standoff_scales=(1.0, 0.8, 0.6),
-                    max_elevation_deg=65.0):
+                    max_elevation_deg=65.0, optics=None, opening_width=None, focus=None, focus_face=None):
     """Ordered camera/hand view poses around the device's sides.
 
     ``mode``: ``"overview"`` (one view per side, whole side in frame) or ``"close"`` (``n_per_side``
@@ -362,6 +362,9 @@ def plan_side_views(footprint, arm_base, ee_pose=None, *, mode="overview", sides
     With ``adapt`` an infeasible nominal view is retried steeper (``elevation_steps_deg`` added, up to
     ``max_elevation_deg``), then closer (``standoff_scales``); the first feasible one is kept with
     ``adapted=True``, else the nominal one is reported infeasible.
+
+    With ``optics`` and ``opening_width``, invert the calibrated camera projection instead.
+    Overview views frame a whole face; close views can aim at a measured ``focus`` on that face.
 
     Feasible views are ordered by a greedy tour from the current fingertip position (the arm base if
     ``ee_pose`` is None, so the near side comes first): cost = XY travel + ``yaw_weight_m_per_rad`` x
@@ -411,12 +414,21 @@ def plan_side_views(footprint, arm_base, ee_pose=None, *, mode="overview", sides
     if not adapt:
         tries = tries[:1]
 
-    def make(sd, i, f, stand, elev_deg):
+    def make(sd, i, f, stand, elev_deg, optical=None, aim=None):
         nrm = np.asarray(sd["normal"], float)[:2]
         e0, e1 = (np.asarray(e, float) for e in sd["endpoints"])
         elev = math.radians(elev_deg)
-        target = np.r_[e0 + f * (e1 - e0), z_target]
-        pos = target + np.r_[nrm * stand * math.cos(elev), stand * math.sin(elev)]
+        target = np.r_[e0 + f * (e1 - e0), z_target] if aim is None else aim
+        azimuth, tilt = math.atan2(-nrm[1], -nrm[0]), math.pi / 2 - elev
+        if optical is None:
+            pos = target + np.r_[nrm * stand * math.cos(elev), stand * math.sin(elev)]
+            eye = pos
+        else:
+            _, pos, eye, tilt, azimuth, roll = optical
+            stand = np.linalg.norm(eye - target)
+            elev_deg = math.degrees(math.asin((eye[2] - target[2]) / stand))
+        appr = np.array([math.cos(azimuth) * math.sin(tilt), math.sin(azimuth) * math.sin(tilt),
+                         -math.cos(tilt)])
         reasons = []
         d_xy = float(np.hypot(*(pos[:2] - base[:2])))
         if d_xy < rc["min_xy_m"]:
@@ -426,34 +438,91 @@ def plan_side_views(footprint, arm_base, ee_pose=None, *, mode="overview", sides
         if float(np.linalg.norm(pos - shoulder)) > rc["max_3d_m"]:
             reasons.append("beyond_reach_3d")
         to_view = pos[:2] - base[:2]
-        cos_back = float(-nrm @ to_view / max(np.linalg.norm(to_view), 1e-9))
+        cos_back = float((appr[:2] @ to_view) / max(np.linalg.norm(to_view) * np.linalg.norm(appr[:2]), 1e-9))
         if cos_back < rc["back_cos"] and d_xy > rc["max_xy_back_m"]:
             reasons.append("awkward_back_reach")
         if _dist_to_rect(pos[:2], footprint) < min_face_clear_m:
             reasons.append("hand_too_close_to_device")
         if pos[2] < footprint["z_bottom"] + min_table_clear_m:
             reasons.append("below_table_clearance")
-        if O is not None and len(O):
-            appr = (target - pos) / np.linalg.norm(target - pos)
+        if optical is not None:
+            hand = pos - np.linspace(0., hand_length_m, 5)[:, None] * appr
+            if any(p[2] < footprint["z_top"] + hand_radius_m and
+                   _dist_to_rect(p[:2], footprint) < hand_radius_m for p in hand):
+                reasons.append("hand_body_too_close_to_device")
+            if np.any(_seg_dist(hand, eye, target) < .7 * hand_radius_m):
+                reasons.append("hand_blocks_camera")
+        if (optical is None or not reasons) and O is not None and len(O):
             if (_seg_dist(O, pos, pos - appr * hand_length_m) < hand_radius_m).any():
                 reasons.append("obstacle_near_hand")
             far = np.linalg.norm(O - target, axis=1) > los_exclude_m
-            if int((_seg_dist(O[far], pos, target) < los_radius_m).sum()) >= los_min_points:
+            if int((_seg_dist(O[far], eye, target) < los_radius_m).sum()) >= los_min_points:
                 reasons.append("line_of_sight_blocked")
-        return {
+        candidate = {
             "id": "%s#%d" % (sd["id"], i), "side": sd["id"], "index": i, "mode": mode,
             "kind": sd["kind"], "confirmed": sd["confirmed"], "coverage": sd["coverage"],
             "normal": sd["normal"], "target": _r(target), "position": pos,
-            "azimuth": math.atan2(-nrm[1], -nrm[0]), "tilt": math.pi / 2 - elev,
+            "azimuth": azimuth, "tilt": tilt,
             "standoff_m": _r(stand), "elevation_deg": _r(elev_deg, 2), "reach_xy_m": _r(d_xy),
             "feasible": not reasons, "reasons": reasons,
         }
+        if optical is not None:
+            candidate.update(camera_position=eye.tolist(), optical_roll=roll)
+        return candidate
+
+    def calibrated(sd, i, f):
+        tangent = np.asarray(sd["tangent"])
+        target = np.array(sd["midpoint"], float)
+        target[2] = z_target
+        segment = sd["length"]
+        headings = (0., -18., 18., -35., 35., -52., 52.)
+        if mode == "close":
+            segment = min(segment, 5 * opening_width)
+            if focus is not None:
+                if focus_face is not None:
+                    normal = np.asarray(focus_face["normal"])
+                    tangent = np.array([-normal[1], normal[0], 0.])
+                    sd = dict(sd, normal=normal.tolist(), tangent=tangent.tolist())
+                    target = np.asarray(focus_face["center"], float).copy()
+                # Aim on the estimated plane, not at a noisy depth sample behind it.
+                target += (np.asarray(focus) - target) @ tangent * tangent
+                target[2] = focus[2] if focus_face is not None else np.clip(
+                    focus[2], footprint["z_bottom"], footprint["z_top"])
+                angle = (-24., 24., 0.)[i % 3]
+                headings = (angle, angle * 1.5) if angle else (0.,)
+            else:
+                e0, e1 = np.asarray(sd["endpoints"])
+                target[:2] = e0 + f * (e1 - e0)
+        candidates = optics.candidates(target, tangent, segment, np.asarray(sd["normal"]), opening_width,
+                                       headings)
+        valid = []
+        failures = set()
+        for optical in candidates:
+            c = make(sd, i, f, cfg["standoff_m"], cfg["elevation_deg"], optical=optical, aim=target)
+            if not c["feasible"]:
+                failures.update(c["reasons"])
+                continue
+            c["segment_length"] = segment
+            if focus_face is not None:
+                c["tangent"] = sd["tangent"]
+            if all(np.linalg.norm(c["position"] - other["position"]) >= .075 for other in valid):
+                valid.append(c)
+                if len(valid) == 6:
+                    break
+        if not valid:
+            nominal = make(sd, i, f, cfg["standoff_m"], cfg["elevation_deg"], aim=target)
+            return dict(nominal, feasible=False, adapted=False,
+                        reasons=sorted(failures) or ["no_framed_camera_pose"])
+        return dict(valid[0], adapted=True, alternatives=valid[1:])
 
     for sd in labeled:
         if sd["id"] not in wanted:
             continue
         extra = 0.0 if sd["confirmed"] else unconfirmed_margin_m
         for i, f in enumerate(fr):
+            if optics is not None:
+                cands.append(calibrated(sd, i, f))
+                continue
             first = None
             for k, (stand, elev_deg) in enumerate(tries):
                 c = make(sd, i, f, stand + extra, elev_deg)
@@ -465,7 +534,7 @@ def plan_side_views(footprint, arm_base, ee_pose=None, *, mode="overview", sides
 
     def orient(c, prev_yaw):
         best = None
-        for roll in roll_options:
+        for roll in (c["optical_roll"],) if "optical_roll" in c else roll_options:
             m = matrix_from_approach(c["tilt"], c["azimuth"], roll)
             hy = wrap_angle(math.atan2(m[4], m[1]))
             dy = 0.0 if prev_yaw is None else shortest_yaw_delta(prev_yaw, hy)
@@ -491,7 +560,12 @@ def plan_side_views(footprint, arm_base, ee_pose=None, *, mode="overview", sides
         cost, k, roll, hy, dy = min(scored)
         c = todo.pop(k)
         cur_xy, cur_yaw = c["position"][:2].copy(), hy
-        ordered.append(_finish(c, roll, hy, dy, prev_pose, transit))
+        alternatives = c.pop("alternatives", [])
+        view = _finish(c, roll, hy, dy, prev_pose, transit)
+        if alternatives:
+            view["alternatives"] = [
+                _finish(other, *orient(other, cur_yaw), prev_pose, transit) for other in alternatives]
+        ordered.append(view)
         prev_pose = ordered[-1]["pose"]
     for c in cands:
         if not c["feasible"]:

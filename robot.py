@@ -474,45 +474,22 @@ class Robot:
                 init_camera_vector = np.array([0, 0, 1])
                 camera_vector = rotation_matrix.dot(init_camera_vector)
                 
-                wrist_pos = np.array(camera_position)
-
-                # Framing offsets come from the active sim-env so each scene can
-                # tune them; config values are the fallback default.
                 wrist_params = {
                     "pullback": config.wrist_camera_pullback,
                     "up_shift": config.wrist_camera_up_shift,
                     "lateral_shift": config.wrist_camera_lateral_shift,
+                    "look_ahead": 0.05,
+                    "link_z_offset": -config.wrist_camera_offset_sawyer if self.robot == "sawyer" else 0.,
                 }
                 try:
                     wrist_params.update(env.simenv.get_wrist_camera_params() or {})
                 except Exception:
                     pass
 
-                # --- "Drone" Over-the-Shoulder Tracking ---
-                # 1. Pull straight back along the line of sight
-                pullback_pos = wrist_pos - (wrist_params["pullback"] * camera_vector)
-                
-                # 2. Vertical offset (negative lowers the pose to see the hinged handle)
-                global_up_shift = np.array([0.0, 0.0, wrist_params["up_shift"]])
-                
-                # 3. Shift sideways (right->left view) to peek around the elbow/forearm
-                # We calculate global 'right' by taking the cross product of where we are looking and the ceiling
-                right_vector = np.cross(camera_vector, np.array([0, 0, 1]))
-                if np.linalg.norm(right_vector) > 1e-3:
-                    right_vector = right_vector / np.linalg.norm(right_vector)
-                else:
-                    right_vector = np.array([1, 0, 0]) # Fallback if looking straight down
-                
-                lateral_shift = wrist_params["lateral_shift"] * right_vector
-                
-                # Apply all shifts to get the final camera position
-                camera_position = pullback_pos + global_up_shift + lateral_shift
-                
-                # Force the camera to look at the gripper (or slightly ahead of it)
-                target_position = wrist_pos + (0.05 * camera_vector)
-                
-                # Force the camera's image to stay perfectly level with the room
-                up_vector =[0, 0, 1]
+                self.wrist_camera_calibration = wrist_params
+                camera_position, target_position = camera_math.virtual_wrist_look_at(
+                    camera_position, camera_vector, wrist_params)
+                up_vector = [0, 0, 1]
                 
             elif camera == "shoulder":
                 up_vector = [0, 0, 1]
