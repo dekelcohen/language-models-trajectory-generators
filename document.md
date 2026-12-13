@@ -1876,7 +1876,10 @@ budget expires; use an external watchdog for an in-flight call that stops return
    to an unnecessary face. For a low chassis, fit the low horizontal band while keeping
    taller returns as obstacles, then check direct, perimeter, and raised routes against
    the measured cloud and flange reach. A cropped laptop side is unknown, not evidence
-   that no port exists. Seat only a confirmed opening: guarded
+   that no port exists. `grasp_recheck_required` means a jam stopped motion but the
+   jaw gap still indicated a hold. Keep the jaws closed, retreat on a checked path
+   with the guard enabled, and reacquire both held landmarks before restoring
+   insertion readiness. Seat only a confirmed opening: guarded
    contacts beside it check alignment and actual pad clearance, then reactive tactile
    search corrects residual error. `grasp_unavailable`, `tool_offset_mismatch`, and
    `search_exhausted` are distinct failures, not permission to move the device.

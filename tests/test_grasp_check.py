@@ -105,6 +105,49 @@ def test_long_connector_lift_can_resolve_tip_but_does_not_override_gap_drift():
     assert not result["ok"] and result["reason"] == "jaw_gap_changed"
 
 
+@pytest.mark.parametrize("lost_hold", [False, True])
+def test_connector_jam_requires_retreat_and_fresh_tip_before_restoring_grasp(lost_hold):
+    api = API.__new__(API)
+    api.logger = Mock()
+    api.trajectory_step = 11
+    api._wrist_capture_step = 11
+    api.main_connection = Mock()
+    api.main_connection.recv.return_value = _state()
+    api._record_grasp()
+    center, tip = [.2, .4, .073], [.224, .4, .073]
+    api.get_robot_state = Mock(return_value=_state(pos=center))
+    assert api.verify_grasp(_plan(), center, tip, for_insertion=True)["tip_status"] == "ready"
+    grasp_id = api.get_grasp_info()["verified"]["grasp_id"]
+
+    api._record_guard_trip({"check": "jam"})
+    assert api.get_grasp_info()["needs_jam_recheck"]
+    assert "verified" not in api.get_grasp_info()
+    assert api._scan_pose() is None
+    assert api.scan_opening("chassis", "port", .012)["outcome"] == "grasp_recheck_required"
+    api._opening_scans[("chassis", "port", .012)] = {"outcome": "confirmed"}
+    assert api.seat_scanned_opening({"outcome": "confirmed"}, .01, .012)["outcome"] == "grasp_recheck_required"
+    assert api.verify_grasp(None, center, tip, for_insertion=True)["reason"] == "retreat_before_jam_recheck"
+    api.trajectory_step = 12
+    state = _state(pos=(.2, .4, .093))
+    if lost_hold:
+        state.update(gripper_holding=False, gripper_width=.002)
+    api.get_robot_state.return_value = state
+    if lost_hold:
+        assert api.verify_grasp(None, None, None, for_insertion=True)["reason"] == "hold_or_pose_unavailable"
+        assert api.get_grasp_info() is None
+        return
+    assert api.verify_grasp(None, center, tip, for_insertion=True)["reason"] == "capture_after_jam_retreat"
+    api._wrist_capture_step = 12
+    tip = [.225, .4, .094]
+    assert api.verify_grasp(None, state["eef_pos"], tip, for_insertion=True)["tip_status"] == "ready"
+    restored = api.get_grasp_info()["verified"]
+    assert restored["grasp_id"] == grasp_id
+    assert restored["feature_offset_hand"] == pytest.approx([0, -.025, .001])
+
+    api._record_guard_trip({"check": "width"})
+    assert api.get_grasp_info() is None
+
+
 def test_held_housing_near_jaws_allows_one_observation_uncertainty():
     state = _state()
     tip = [.232, .4, .053]

@@ -283,11 +283,45 @@ scan returned `grasp_unavailable`. The responsible collision pair is
 unknown. The 65 mm hand/face margin alone did not prevent that jam.
 
 The campaign verified opening localization in both layouts with an open
-gripper and recovered a held-run opening on offline replay. No Dec 13 run
+gripper and recovered a held-run opening on offline replay. No run in that campaign
 confirmed the opening with a live verified grasp or entered guarded seating.
 The next blocker is distinguishing adjacent cutouts without risking another
 close transit off an isolated look-alike. No repository prompts or skills
 were changed.
+
+## Dec 13 evening: rotated connector generalization
+
+Genesis/Franka, AWS Bedrock Sonnet 5.5 (medium) for planning and trajectory code,
+Copilot Terra (low) for scene/wrist perception and Terra for review. The laptop
+port faced 148 degrees and each plug had a 20-degree yaw offset. These were
+scene settings only, not inputs to the policy.
+
+| Trial | Observed outcome |
+| --- | --- |
+| [USB-A, grasp first][dec13-evening-a] | Visual pickup passed, including an elevated plug and a stable jaw gap. Wrist and head checks repeatedly returned `need_housing_and_tip`. No scan or seating. Planner reached its iteration limit (17.8 min, 31.10 Terra AIC). |
+| [USB-C, grasp first][dec13-evening-c] | Two mechanical checks passed, but the held landmarks failed `housing_not_near_jaws` or `tip_not_horizontal`. Offline state snapshots showed the intended plug still at its starting pose after those checks; a held gap and arm travel did not establish pickup. No scan or seating. External watchdog stopped at 25 min (9.63 Terra AIC). |
+| [HDMI, grasp first][dec13-evening-hdmi] | Pickup passed review and held-tip verification reached `ready`. Two scans returned `scan_incomplete`: no reachable route to the relevant face, only the near-face overview acquired. A later back-off jammed; the reviewer still saw the plug held, but recovery could not restore the grasp record. No seating. Stopped at 25 min (31.65 Terra AIC). |
+| [USB-A, scan first][dec13-evening-scan] | Open-gripper overview and close frames 549, 558 and 667 each proposed two adjacent points. The scanner returned `unconfirmed`, so the policy did not start pickup. No seating (13.9 min, 22.88 Terra AIC). |
+| [HDMI, recovery build][dec13-evening-recovery] | The first lift changed the jaw gap and tripped the separate load-loss-plus-jaw-motion guard. The plug was later seen held but tilted about 48 degrees in offline snapshots. No ready tip or port scan; the new jam recovery was not exercised (9.4 min, 6.21 Terra AIC). |
+| [USB-A, reference layout][dec13-evening-ref] | Verified visual pickup; held housing points repeatedly failed the near-jaw check. The plug was lost during an unconfirmed scan and a later carry tripped the width guard (1.7 mm, closed on air). No seating. Watchdog stopped at the campaign deadline (22.3 min, 28.10 Terra AIC). |
+
+Run 19 and the HDMI back-off exposed a recovery issue: `execute_trajectory`
+cleared the entire grasp record for every guard trip, even a jam with no observed
+jaw-gap loss. The motion stop and force settings are unchanged. A jam with an
+unchanged verified connector hold now returns `grasp_recheck_required` instead of
+discarding the closure. Scan and seating remain blocked until a measured retreat
+and fresh RGB-D establish a ready held tip. Actual slip or loss still clears the
+record. The focused tests cover the separation; the live reruns did not reach
+the specific unchanged-gap jam branch. No port was confirmed or plug seated in
+these six runs. Campaign usage: 129.57 Terra AIC; Bedrock metered separately at
+5,457,173 input and 203,864 output tokens.
+
+[dec13-evening-a]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/plug_usb_a_rotated_aws_sonnet55_terra_203327
+[dec13-evening-c]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/plug_usb_c_rotated_aws_sonnet55_terra_205128
+[dec13-evening-hdmi]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/plug_hdmi_rotated_aws_sonnet55_terra_211646
+[dec13-evening-scan]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/plug_usb_a_scan_first_rotated_aws_sonnet55_terra_214151
+[dec13-evening-recovery]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/plug_hdmi_jam_recovery_rotated_aws_sonnet55_terra_215547
+[dec13-evening-ref]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/plug_usb_a_reference_aws_sonnet55_terra_220551
 
 [usb-optical-01]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_optical_scan_rotated_01
 [usb-optical-03]: https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-13/usb_optical_scan_rotated_whole_laptop_03

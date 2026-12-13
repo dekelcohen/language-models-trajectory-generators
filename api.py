@@ -1163,8 +1163,9 @@ class API:
         start = read_pose()
         base = self.get_robot_state().get("base_pos") if start is not None else None
         if base is None:
-            return {"outcome": "open_hand_or_calibration_required" if inspection_only
-                    else "grasp_or_calibration_unavailable"}
+            if inspection_only:
+                return {"outcome": "open_hand_or_calibration_required"}
+            return {"outcome": "grasp_recheck_required" if self._grasp_jam else "grasp_or_calibration_unavailable"}
         previous = self._opening_scan_progress.get(key)
         if previous is not None:
             footprint, progress = previous
@@ -1224,8 +1225,11 @@ class API:
                          lambda view, side: self._observe_opening(view, side, description, opening_width),
                          opening_width, deadline, progress=progress, transit=transit,
                          preferred_sides=preferred_sides, optics=optics, hand_radius=hand_radius)
-        if inspection_only and scan["outcome"] == "grasp_unavailable":
-            scan["outcome"] = "open_hand_or_calibration_required"
+        if scan["outcome"] == "grasp_unavailable":
+            if inspection_only:
+                scan["outcome"] = "open_hand_or_calibration_required"
+            elif self._grasp_jam:
+                scan["outcome"] = "grasp_recheck_required"
         if scan["outcome"] in ("confirmed", "no_opening"):
             self._opening_scans[key] = scan
         self.logger.info(PROGRESS + f"[port scan] {scan}" + ENDC)
@@ -1245,7 +1249,7 @@ class API:
             return {"outcome": "opening_unconfirmed"}
         grasp = (self.get_grasp_info() or {}).get("verified") or {}
         if not (grasp.get("feature_direction_hand") and grasp.get("feature_offset_hand")):
-            return {"outcome": "grasp_unavailable"}
+            return {"outcome": "grasp_recheck_required" if self._grasp_jam else "grasp_unavailable"}
         token = (tuple(scan["opening"]["position"]), grasp["grasp_id"])
         if not hasattr(self, "_seat_attempts"):
             self._seat_attempts = set()
@@ -1560,7 +1564,7 @@ class API:
         if tracking_abort is not None:
             self._handle_tracking_abort(tracking_abort)
         if grasp_slip is not None:
-            self._invalidate_grasp()
+            self._record_guard_trip(grasp_slip)
             if grasp_slip.get("on_trip") == "return":
                 text = self.grasp_slip_feedback(grasp_slip)
                 print(f"[guard] {text}")
@@ -2173,6 +2177,25 @@ class API:
         self.grasp_info = None
         self._grasp_robot_state = None
         self._verified_grasp = None
+        self._grasp_jam = None
+
+    def _record_guard_trip(self, verdict):
+        from touch.grasp_check import stable_jaw_gap
+
+        verified = self._verified_grasp
+        if verdict.get("check") == "jam" and verified and "tip_status" in verified:
+            state = self.get_robot_state()
+            baseline = {"gripper_width": verified["jaw_width_m"]}
+            if state.get("eef_pos") is not None and stable_jaw_gap(baseline, state, config.GRASP_JAW_DRIFT_M):
+                self._grasp_jam = {
+                    "position": state["eef_pos"],
+                    "grasp": {key: verified[key] for key in ("grasp_id", "jaw_width_m", "observed_span_m",
+                                                             "uncertainty_m", "section_height_m")},
+                }
+                self._verified_grasp = None
+                self.logger.info("[grasp verify] jam stopped motion; hold unchanged, tip recheck required")
+                return
+        self._invalidate_grasp()
 
     def check_grasp(self, plan, *, closing_axis=None, for_insertion=False):
         """Check measured closure against an observed cross-section before the test lift/pull."""
@@ -2196,20 +2219,33 @@ class API:
         """Verify and record the grasp after a short, nearly straight lift or pull."""
         from touch.grasp_check import insertion_tip_pose, stable_jaw_gap, verify_follow
 
-        if for_insertion and plan is None:
+        if for_insertion and (plan is None or self._grasp_jam is not None):
             info = self.get_grasp_info() or {}
-            verified = info.get("verified")
+            jam = self._grasp_jam
+            verified = jam["grasp"] if jam else info.get("verified")
             if not verified:
                 return {"ok": False, "reason": "need_measured_test_motion"}
             state = self.get_robot_state()
             if (state.get("eef_pos") is None or
                     not stable_jaw_gap({"gripper_width": verified["jaw_width_m"]},
                                        state, config.GRASP_JAW_DRIFT_M)):
+                if jam:
+                    self._invalidate_grasp()
                 return {"ok": False, "reason": "hold_or_pose_unavailable"}
+            if jam and np.linalg.norm(np.subtract(state["eef_pos"], jam["position"])) < self._SCAN_POSITION_TOLERANCE_M:
+                return {"ok": False, "reason": "retreat_before_jam_recheck"}
+            if jam and self._wrist_capture_step != self.trajectory_step:
+                return {"ok": False, "reason": "capture_after_jam_retreat"}
             tip = insertion_tip_pose(state, observed_center, observed_feature,
                                      verified["observed_span_m"], verified["uncertainty_m"])
             if tip["tip_status"] == "ready":
-                self._verified_grasp.update(tip)
+                if jam:
+                    self._verified_grasp = {**verified, **tip, "ok": True, "reason": "jam_reverified",
+                                            "carry_rotation": state["rotation"], "verified_at_step": self.trajectory_step}
+                    self._grasp_jam = None
+                    self.logger.info("[grasp verify] recovered held tip after jam")
+                else:
+                    self._verified_grasp.update(tip)
             self.logger.info(PROGRESS + f"[grasp verify] held tip: {tip['tip_status']}" + ENDC)
             print(f"verify_grasp tip: {tip['tip_status']}")
             return {"ok": True, **tip}
@@ -2238,9 +2274,12 @@ class API:
         ``move_until_contact([0, 0, -1])`` within 3 cm just before, else None) and, with a touch,
         ``grasp_depth_below_top`` (= touched_top_z - grasp z; check it against part height / 2 right
         after closing). None if nothing recorded.
+        A jam with an unchanged connector hold exposes `needs_jam_recheck` instead of `verified`.
         In-hand height of the part centre = touched_top_z - part height / 2 - grasp_eef_pos[2]."""
         info = getattr(self, "grasp_info", None)
         verified = getattr(self, "_verified_grasp", None)
+        if info and self._grasp_jam:
+            info = {**info, "needs_jam_recheck": True}
         if info and verified:
             width = self.get_robot_state()
             if not width.get("gripper_holding") or width.get("gripper_width") is None or (

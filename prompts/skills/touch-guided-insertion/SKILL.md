@@ -82,6 +82,12 @@ metadata:
    is not evidence that the port is absent. Use the same descriptions and width across
    subtasks: an interrupted scan retains inspected views and the two-view refinement budget
    for that fixed device. A blocked move can be retried only from a new measured position.
+   `grasp_recheck_required` means the guard stopped a jam but still measured a hold and
+   unchanged jaw gap. Do not open the jaws or repeat the blocked move. With the guard
+   on, retreat along a checked clear direction for at least 15 mm measured displacement.
+   Capture fresh RGB-D and re-point both held landmarks; call
+   `verify_grasp(None, held_center, held_tip, for_insertion=True)`. Resume only on `ready`;
+   if retreat or re-verification fails, stop rather than accepting the old tip pose.
    Do not move the device to expose an edge,
    aggregate unrelated points from one face, or repeatedly ask for a top edge. A top-edge
    point is optional rejection evidence, not an insertion target.

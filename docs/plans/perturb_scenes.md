@@ -226,6 +226,12 @@ and verified in-hand tip, but stopped on the port-scan transit before contact.
 See the [USB status](../status/usb_insert.md#dec-12-evidence-review-a-held-plug-is-not-yet-a-verified-tool-pose)
 for the chassis and obstacle-cloud replay. This does not pass G3.
 
+Dec 13 evening: test rotated USB-A, USB-C, and HDMI with identical grasp/scan
+gates. Track visual pickup, in-hand tip readiness, port confirmation, and
+seating separately. A stable jaw gap alone does not count as pickup; a jam
+stop alone does not count as lost grip. See the
+[connector results](../status/usb_insert.md#dec-13-evening-rotated-connector-generalization).
+
 #### P6b. Two slots on one face: the right one and a look-alike (try wrong → recover → right)
 
 A human facing a USB port next to an HDMI port often tries the wrong one, feels it does not go
