@@ -36,7 +36,7 @@ RE_EVIDENCE = re.compile(TS + r"(Review: (displacement|force feedback|gripper ev
                          r"\[pull_proprio\] outcome=\S+|Touch insertion finished: \S+|"
                          r"Touch pull finished: \S+)")
 RE_END = re.compile(TS + r"(Planner: overall command completed\.|Planner: stopped after .*|"
-                    r"Planner: overall command failed.*|.*plan_failed\(.*)$")
+                    r"Planner: overall command (?:failed|marked unreachable).*|\[planner\] plan_failed\(\))$")
 
 
 def _font(size):
@@ -136,9 +136,9 @@ def parse_log(path):
 
 def overall_result(run):
     end = run.get("end") or ""
-    if "completed" in end:
+    if end == "Planner: overall command completed.":
         return "SUCCESS"
-    if "stopped" in end or "failed" in end:
+    if end:
         return "FAIL"
     return "INCOMPLETE"
 

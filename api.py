@@ -1267,12 +1267,16 @@ class API:
         transit = None
         if self.args.robot == "franka":
             def transit(start, goal):
+                diagnostics = {}
                 route = scan_transit_route(start, goal, footprint, obstacles, base,
-                                           config.gripper_depth_offset_franka, hand_radius=hand_radius)
+                                           config.gripper_depth_offset_franka, hand_radius=hand_radius,
+                                           diagnostics=diagnostics)
                 if route is None:
-                    self.logger.info(WARNING + f"[port scan] no reachable measured route to {goal}" + ENDC)
+                    self.logger.info(WARNING + f"[port scan] no reachable measured route to {goal}; "
+                                     f"rejections={diagnostics}" + ENDC)
                 else:
-                    self.logger.info(PROGRESS + f"[port scan] transit {len(route)} waypoint(s), "
+                    self.logger.info(PROGRESS + f"[port scan] transit {diagnostics.get('selected')} "
+                                     f"{len(route)} waypoint(s), "
                                      f"max fingertip z={max(p[2] for p in route):.3f} m" + ENDC)
                 return route
 

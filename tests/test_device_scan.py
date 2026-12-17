@@ -127,6 +127,24 @@ def test_transit_escapes_start_overlap_without_raising_into_it():
     assert route[-1] == b
 
 
+def test_ring_transit_goes_around_chassis_and_turns_before_approach():
+    deck = dict(center=[.45, .24], u=[1., 0.], v=[0., 1.], length=.35, width=.28,
+                z_bottom=.04, z_top=.07, corners=[[.625, .38], [.275, .38], [.275, .10], [.625, .10]])
+    lid = [[x, .25, z] for x in np.linspace(.29, .61, 20) for z in np.linspace(.07, .30, 14)]
+    start = [.35, .02, .12, math.pi, 0., 0.]
+    goal = [.35, .46, .12, math.pi, .5, .2]
+    diagnostics = {}
+    route = scan_transit_route(start, goal, deck, lid, [0., 0., 0.], .06, diagnostics=diagnostics)
+    assert diagnostics["direct"][0] == "chassis_clearance"
+    assert diagnostics["selected"] == "ring"
+    assert route[-1] == goal
+    assert all(p[3:] == start[3:] for p in route[:-2])
+    assert route[-3][:3] == route[-2][:3] and route[-2][3:] == goal[3:]
+    for a, b in zip([start, *route], route):
+        samples = np.linspace(a[:2], b[:2], 25)
+        assert not np.any((.275 < samples[:, 0]) & (samples[:, 0] < .625) &
+                          (.10 < samples[:, 1]) & (samples[:, 1] < .38))
+
 @pytest.mark.parametrize("yaw", [math.pi / 2 - 0.01, math.pi / 2 + 0.01, -math.pi / 2 + 0.003, math.pi])
 def test_footprint_yaw_wraps_to_half_turn(yaw):
     fp = estimate_footprint(box_points([0.45, -0.1], yaw), table_z=0.0)

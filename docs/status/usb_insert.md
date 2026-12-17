@@ -20,13 +20,15 @@ Genesis SUCCESS 1/1 on 2026-11-12, 71 deg, after the force-limited press / torsi
   an overview once, without relaxing the opening depth gate or adding a port vote.
 - T8: Genesis connector scenes capture both RGB-D views at 512 x 512. The vision
   pipeline uses the captured dimensions even when the env runs in a separate process.
-- T7 diagnostics: a stalled scan move reports its measured pose, position and rotation
-  error, and guard/reached flags. Transit routing and IK have not changed.
+- T7 partial: a failed direct route can try both arcs on an inflated ring around the
+  chassis and nearby measured obstacles. The wrist turns on the ring before approach.
+  Logs include rejected route families, measured pose errors and guard/reached flags.
+  The existing clearance checks remain in force; there is no new IK preflight.
 
 The rollout configuration is `-lm copilot-claude-sonnet-5.5` with
 `--planner-perception-vlm copilot-gpt-6.1-terra --wrist-pointing-model copilot-gpt-6.1-terra
 --review-provider vlm:copilot-gpt-6.1-terra`. The local regression suite passed
-128 tests and 14 subtests, including shared camera and PyBullet regressions.
+134 tests and 14 subtests, including shared camera and PyBullet regressions.
 A CPU Genesis smoke test captured valid 512 x 512 RGB-D and calibration for both
 cameras (about 0.06 s per capture after initialization).
 
