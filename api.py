@@ -1058,7 +1058,7 @@ class API:
 
     def _observe_opening(self, view, side, description, opening_width=None):
         from touch.door_plane import depth_to_world
-        from touch.scan_opening import measure_opening_face
+        from touch.scan_opening import FACE_DEPTH_TOLERANCE_M, measure_opening_face
 
         self._capture_head_image_and_depth()
         cam_pos, cam_q = self.wrist_camera_position, self.wrist_camera_orientation_q
@@ -1120,7 +1120,7 @@ class API:
             surface = np.asarray(utils.get_world_point_world_frame(
                 cam_pos, cam_q, "wrist", (w, h), [u, v, z], cam_info=self.cam_info)).reshape(-1)[:3]
             errors.append(float(np.linalg.norm(surface - p)))
-            if errors[-1] <= .03:
+            if errors[-1] <= FACE_DEPTH_TOLERANCE_M:
                 visible = True
                 break
             samples.append((u, v, p, surface))

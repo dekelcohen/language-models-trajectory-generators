@@ -18,6 +18,9 @@ Genesis SUCCESS 1/1 on 2026-11-12, 71 deg, after the force-limited press / torsi
 - T6: a low horizontal band can exclude lid returns even when the raw fit looks
   shallow. An agreeing local depth plane can move one footprint face and re-aim
   an overview once, without relaxing the opening depth gate or adding a port vote.
+  Pointed hits more than 30 mm normal to the current face are rejected even if a
+  local plane fit exists. The rotated pre-fix run produced a spurious two-vote
+  confirmation on the opposite face, 416.5 mm from the target (evaluation only).
 - T8: Genesis connector scenes capture both RGB-D views at 512 x 512. The vision
   pipeline uses the captured dimensions even when the env runs in a separate process.
 - T7 partial: a failed direct route can try both arcs on an inflated ring around the
@@ -28,7 +31,7 @@ Genesis SUCCESS 1/1 on 2026-11-12, 71 deg, after the force-limited press / torsi
 The rollout configuration is `-lm copilot-claude-sonnet-5.5` with
 `--planner-perception-vlm copilot-gpt-6.1-terra --wrist-pointing-model copilot-gpt-6.1-terra
 --review-provider vlm:copilot-gpt-6.1-terra`. The local regression suite passed
-134 tests and 14 subtests, including shared camera and PyBullet regressions.
+135 tests and 14 subtests, including shared camera and PyBullet regressions.
 A CPU Genesis smoke test captured valid 512 x 512 RGB-D and calibration for both
 cameras (about 0.06 s per capture after initialization).
 

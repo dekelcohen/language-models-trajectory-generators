@@ -2,6 +2,8 @@
 
 import numpy as np
 
+FACE_DEPTH_TOLERANCE_M = .03
+
 
 def measure_opening_face(points, hit, eye, width):
     """Fit the vertical surface immediately around a pointing hit from measured depth."""

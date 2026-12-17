@@ -146,6 +146,27 @@ def test_off_plane_hit_with_independent_depth_fits_updates_approach_axis(scan_vi
     assert result["opening"]["axis"] == [.8, -.6, 0.]
 
 
+def test_unrelated_parallel_face_cannot_start_refinement_or_confirm(scan_views):
+    fp, target, plan = scan_views
+    overview = plan()
+    overview["views"].append(dict(overview["views"][0], id="near#1",
+                                  pose=[.15, .41, .20, 0., 0., 0.]))
+    visits = []
+
+    def observe(view, side):
+        visits.append(view["mode"] if "mode" in view else view["id"])
+        nearby_object = [target[0] - .14, *target[1:]]
+        return dict(camera_pos=view["pose"][:3], hits=[
+            dict(position=nearby_object, face=dict(center=nearby_object, normal=side["normal"]))]
+                    if side["id"] == "near" else [])
+
+    result = scan_port(fp, None, [0, 0, 0], lambda: [.1, .3, .2, 0., 0., 0.],
+                       lambda _: True, observe, .012, time.monotonic() + 10)
+    assert result["outcome"] == "scan_incomplete"
+    assert visits == ["near#0", "right#0", "near#1"]
+    assert result["off_face_hits"] == 2
+    assert not any(call.kwargs.get("mode") == "close" for call in plan.call_args_list)
+
 def test_scan_prioritizes_observed_side_hint_without_excluding_other_sides(scan_views):
     fp, _, _ = scan_views
     visits = []

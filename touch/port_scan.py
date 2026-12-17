@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from touch.device_scan import plan_side_views, refine_footprint, transit_waypoints
-from touch.scan_opening import select_local_opening, select_opening
+from touch.scan_opening import FACE_DEPTH_TOLERANCE_M, select_local_opening, select_opening
 
 
 @dataclass
@@ -22,6 +22,7 @@ class ScanProgress:
     blocked: dict = field(default_factory=dict)
     close_candidates: dict = field(default_factory=dict)
     face_corrections: dict = field(default_factory=dict)
+    off_face_hits: int = 0
 
 
 def scan_port(footprint, obstacles, arm_base, read_pose, move, observe, width, deadline, *,
@@ -120,11 +121,15 @@ def scan_port(footprint, obstacles, arm_base, read_pose, move, observe, width, d
             return "not_visible"
         center = np.asarray(side["midpoint"])
         along = np.asarray(side["tangent"])
-        hits = [
+        normal = np.asarray(side["normal"])
+        plausible = [
             hit for hit in frame["hits"]
             if abs((np.asarray(hit["position"]) - center) @ along) <= side["length"] / 2 + width
             and footprint["z_bottom"] - width <= hit["position"][2] <= footprint["z_top"] + width
         ]
+        hits = [hit for hit in plausible
+                if abs((np.asarray(hit["position"]) - center) @ normal) <= FACE_DEPTH_TOLERANCE_M]
+        progress.off_face_hits += len(plausible) - len(hits)
         for hit in hits:
             if "face" in hit and np.dot(hit["face"]["normal"], side["normal"]) <= .4:
                 hit.pop("face")
@@ -141,6 +146,8 @@ def scan_port(footprint, obstacles, arm_base, read_pose, move, observe, width, d
     def result(outcome, **extra):
         if progress.face_corrections:
             extra["face_corrections_m"] = dict(progress.face_corrections)
+        if progress.off_face_hits:
+            extra["off_face_hits"] = progress.off_face_hits
         return dict(outcome=outcome, coverage=coverage, safe_z=safe_z, **extra)
 
     def eye(view):
