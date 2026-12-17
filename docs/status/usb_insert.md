@@ -3,9 +3,32 @@
 Task: `python main.py -r franka --sim genesis --task usb --touch --attempts 3 --max-planner-iter 5 -c "Pick up the USB plug and insert it into the laptop's USB port"`
 (run in conda env `vlm_traj`; it spawns the `vlm_genesis` server. `-r franka` is required, the default robot is sawyer).
 Skill: `prompts/skills/touch-guided-insertion/SKILL.md`. Controller: `touch/insertion.py`.
-Current workflow and worked check examples: [Plug insertion: pickup, in-hand tip, and seating](../../document.md#plug-insertion-pickup-in-hand-tip-and-seating).
+Current workflow and recovery examples: [Plug insertion flow](../plug_insertion_flow.md).
+Detailed grasp checks: [Plug insertion: pickup, in-hand tip, and seating](../../document.md#plug-insertion-pickup-in-hand-tip-and-seating).
 Door status: see [`open_door.md`](open_door.md) (door:hidden: PyBullet SUCCESS 2/2 on 2026-11-11;
 Genesis SUCCESS 1/1 on 2026-11-12, 71 deg, after the force-limited press / torsional friction fixes).
+
+## Dec 17 implementation batch
+
+- T3: the planner and insertion skill scan before pickup. Seating reuses the cached
+  confirmation with a live verified tip and applies the held-hand transit margin.
+- T4: depth-backed candidates get their own bounded, resumable close-view retries.
+  Camera baselines stay distinct; crops progress through zoom 2, 3, and 4. Two
+  consecutive misses stop work on that candidate, not on its neighbors.
+- T6: a low horizontal band can exclude lid returns even when the raw fit looks
+  shallow. An agreeing local depth plane can move one footprint face and re-aim
+  an overview once, without relaxing the opening depth gate or adding a port vote.
+- T8: Genesis connector scenes capture both RGB-D views at 512 x 512. The vision
+  pipeline uses the captured dimensions even when the env runs in a separate process.
+- T7 diagnostics: a stalled scan move reports its measured pose, position and rotation
+  error, and guard/reached flags. Transit routing and IK have not changed.
+
+The rollout configuration is `-lm copilot-claude-sonnet-5.5` with
+`--planner-perception-vlm copilot-gpt-6.1-terra --wrist-pointing-model copilot-gpt-6.1-terra
+--review-provider vlm:copilot-gpt-6.1-terra`. The local regression suite passed
+128 tests and 14 subtests, including shared camera and PyBullet regressions.
+A CPU Genesis smoke test captured valid 512 x 512 RGB-D and calibration for both
+cameras (about 0.06 s per capture after initialization).
 
 ## Dec 12 evidence review: a held plug is not yet a verified tool pose
 

@@ -1,4 +1,5 @@
 import time
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy as np
@@ -41,7 +42,8 @@ def test_scan_confirms_locally_without_visiting_unneeded_faces(scan_views):
     def observe(v, side):
         assert pose == v["pose"]
         visits.append((v["id"], pose[1]))
-        return dict(camera_pos=pose[:3], hits=[{"position": target}] if side["id"] == "near" else [])
+        hit = dict(position=target, face=dict(center=target, normal=side["normal"]))
+        return dict(camera_pos=pose[:3], hits=[hit] if side["id"] == "near" else [])
 
     result = scan_port(fp, None, [0, 0, 0],
                        lambda: pose[:], move, observe, .012, time.monotonic() + 10)
@@ -69,7 +71,8 @@ def test_scan_resumes_after_timeout_without_repeating_paid_observation(scan_view
         nonlocal now
         now += 2
         visits.append((view["id"], pose[1]))
-        return {"camera_pos": pose[:3], "hits": [{"position": target}]}
+        return {"camera_pos": pose[:3], "hits": [
+            dict(position=target, face=dict(center=target, normal=side["normal"]))]}
 
     def run(deadline):
         return scan_port(fp, None, [0, 0, 0], lambda: pose[:], move, observe, .012,
@@ -80,7 +83,39 @@ def test_scan_resumes_after_timeout_without_repeating_paid_observation(scan_view
     assert visits == [("near#0", .4), ("near#0", .45)]
 
 
-def test_off_plane_hit_can_aim_close_view_but_not_confirm(scan_views):
+def test_depth_plane_only_reaims_view_and_cannot_vote(scan_views, monkeypatch):
+    fp, _, plan = scan_views
+    overview = plan()
+    overview["views"] = overview["views"][:1]
+    original = overview["views"][0]
+    overview["sides"][0]["axis_id"] = "-u"
+    corrected = {**original, "target": [.22, .4, .1]}
+    sides = [{**overview["sides"][0], "midpoint": corrected["target"]}, *overview["sides"][1:]]
+    close = {**corrected, "pose": [.15, .45, .2, 0., 0., 0.]}
+    revised = {**overview, "sides": sides, "views": [corrected]}
+    plan.side_effect = lambda shape, *a, **kw: (
+        {**revised, "views": [close]} if kw.get("mode") == "close" else
+        revised if shape.get("corrected") else overview)
+    monkeypatch.setattr("touch.port_scan.refine_footprint", lambda shape, axis, face: dict(shape, corrected=True))
+    progress = ScanProgress()
+    face = dict(center=corrected["target"], normal=[-1., 0., 0.])
+    visits = []
+
+    def observe(view, side):
+        visits.append(view["target"])
+        if not view.get("face_corrected"):
+            return {"face_shift": face}
+        return dict(camera_pos=view["pose"][:3], hits=[dict(position=view["target"], face=face)])
+
+    result = scan_port(fp, None, [0, 0, 0], lambda: [.1, .3, .2, 0., 0., 0.],
+                       lambda _: True, observe, .012, time.monotonic() + 10, progress=progress)
+    assert visits == [original["target"], corrected["target"], corrected["target"]]
+    assert result["opening"]["votes"] == 2
+    assert result["face_corrections_m"] == {"near": .08}
+    assert len(progress.observations["near"]) == 2
+
+
+def test_off_plane_hit_without_depth_fit_does_not_spend_close_view(scan_views):
     fp, target, _ = scan_views
     visits = []
 
@@ -91,7 +126,7 @@ def test_off_plane_hit_can_aim_close_view_but_not_confirm(scan_views):
 
     result = scan_port(fp, None, [0, 0, 0], lambda: [.1, .3, .2, 0., 0., 0.],
                        lambda _: True, observe, .012, time.monotonic() + 10)
-    assert visits[:2] == [.4, .45]
+    assert visits == [.4, .5]
     assert result["outcome"] != "confirmed"
 
 
@@ -123,6 +158,65 @@ def test_scan_prioritizes_observed_side_hint_without_excluding_other_sides(scan_
                        lambda _: True, observe, .012, time.monotonic() + 10, preferred_sides=("right",))
     assert visits == ["right", "near"]
     assert result["coverage"]["far"] == "beyond_reach_xy"
+
+
+def test_close_candidate_can_use_third_distinct_view(scan_views):
+    fp, target, plan = scan_views
+    overview = plan()
+    close = plan(mode="close")
+    template = close["views"][0]
+    close["views"] = [dict(template, id=f"near#{i}", pose=[.15, y, .20, 0., 0., 0.])
+                      for i, y in enumerate((.45, .35, .55, .401))]
+    zooms = []
+    progress = ScanProgress()
+
+    def observe(view, side):
+        if side["id"] != "near":
+            return dict(camera_pos=view["pose"][:3], hits=[])
+        p = target[:]
+        if view.get("zoom"):
+            zooms.append(view["zoom"])
+            if len(zooms) < 3:
+                p[1] += .010
+                p[2] += .006 if len(zooms) == 1 else -.006
+        return dict(camera_pos=view["pose"][:3], hits=[
+            dict(position=p, face=dict(center=target, normal=side["normal"]))])
+
+    result = scan_port(fp, None, [0, 0, 0], lambda: [.1, .3, .2, 0., 0., 0.],
+                       lambda _: True, observe, .012, time.monotonic() + 10, progress=progress)
+    assert result["outcome"] == "confirmed"
+    assert zooms == [2, 3, 4]
+    assert len(progress.close_candidates) == 1
+    assert all(eye[1] != .401 for eye in next(iter(progress.close_candidates.values())).eyes)
+
+
+def test_two_close_misses_do_not_exhaust_a_neighboring_candidate(scan_views):
+    fp, target, plan = scan_views
+    close = plan(mode="close")
+    template = close["views"][0]
+    close["views"] = [dict(template, id=f"near#{i}", pose=[.15, y, .20, 0., 0., 0.])
+                      for i, y in enumerate((.45, .35, .55))]
+    second = [target[0], target[1] + .04, target[2]]
+    visits = []
+
+    def observe(view, side):
+        hits = []
+        if side["id"] == "near":
+            if "zoom" not in view:
+                hits = [target, second]
+            else:
+                focus = plan.call_args.kwargs["focus"]
+                visits.append((focus[1], view["zoom"]))
+                if focus[1] == second[1]:
+                    hits = [second]
+        return dict(camera_pos=view["pose"][:3], hits=[
+            dict(position=p, face=dict(center=target, normal=side["normal"])) for p in hits])
+
+    result = scan_port(fp, None, [0, 0, 0], lambda: [.1, .3, .2, 0., 0., 0.],
+                       lambda _: True, observe, .012, time.monotonic() + 10)
+    assert visits == [(target[1], 2), (target[1], 3), (second[1], 2)]
+    assert result["outcome"] == "confirmed"
+    assert result["opening"]["position"] == second
 
 
 def test_scan_retries_blocked_view_only_from_a_changed_start(scan_views):
@@ -222,6 +316,60 @@ def test_occluded_head_deck_tries_wrist_once():
         (("chassis",), {}), (("chassis",), {"camera": "wrist"})]
 
 
+def test_empty_hand_confirmation_is_cached_and_can_be_seated_after_pickup(monkeypatch):
+    api = API.__new__(API)
+    api.args = SimpleNamespace(robot="franka")
+    api.logger = Mock()
+    api._grasp_jam = None
+    pose = [.2, .3, .2, 0., 0., 0.]
+    state = {"eef_pos": pose[:3], "eef_euler": pose[3:], "base_pos": [0., 0., 0.],
+             "gripper_open": True}
+    api.get_robot_state = Mock(return_value=state)
+    api._scan_cloud = Mock(return_value=(np.empty((0, 3)), [], np.zeros((512, 512))))
+    api._capture_head_image_and_depth = Mock(return_value=(None, np.zeros((512, 512))))
+    api._load_head_robot_mask = Mock()
+    api._scan_obstacles = Mock(return_value=[])
+    api._move_scan_eef = Mock(return_value=True)
+    api._scan_pose = Mock(return_value=pose)
+    api.wrist_camera_position = [0., 0., 1.]
+    api.wrist_camera_orientation_q = [0., 0., 0., 1.]
+    api.head_image_size = (512, 512)
+    api.cam_info = {"wrist": {"viewMatrix": np.eye(4), "projectionMatrix": np.eye(4)}}
+    footprint = dict(ok=True, length=.2, width=.2, z_bottom=.09, z_top=.11, sides={})
+    monkeypatch.setattr("touch.scan_route.estimate_low_deck", lambda _, **kw: footprint)
+    scan = dict(outcome="confirmed", opening={"position": [.3, .4, .1]})
+
+    def inspect(*args, **kwargs):
+        assert args[3]() == pose
+        assert args[4](pose)
+        api._move_scan_eef.assert_called_once_with(pose, require_verified=False)
+        return scan
+
+    monkeypatch.setattr("touch.port_scan.scan_port", inspect)
+    result = api.scan_opening("chassis", "port", .012, inspection_only=True, low_deck=True)
+    api._scan_pose.assert_not_called()
+    assert result == scan and result is not scan
+    assert api.seat_scanned_opening(result, .01, .01)["outcome"] == "opening_unconfirmed"
+    api.get_grasp_info = Mock(return_value={"verified": {}})
+    assert api.seat_scanned_opening(result, .01, .012)["outcome"] == "grasp_unavailable"
+    state["gripper_open"] = False
+    assert api.scan_opening("chassis", "port", .012, inspection_only=True, low_deck=True) == scan
+    api._scan_cloud.assert_called_once()
+    api.get_grasp_info.return_value = {"verified": dict(
+        grasp_id=1, feature_offset_hand=[.02, 0., 0.], feature_direction_hand=[1., 0., 0.])}
+    transit = Mock(return_value=[pose])
+    monkeypatch.setattr("touch.scan_route.scan_transit_route", transit)
+
+    def seat(*args, **kwargs):
+        assert args[0] == scan
+        assert kwargs["transit"](pose, pose) == [pose]
+        return {"outcome": "seated"}
+
+    monkeypatch.setattr("touch.seat_opening.seat_opening", seat)
+    assert api.seat_scanned_opening(result, .01, .012)["outcome"] == "seated"
+    assert transit.call_args.kwargs["hand_radius"] == pytest.approx(.065)
+
+
 @pytest.mark.parametrize(("eye", "target", "reason"), [
     ([-1., 0., 0.], [0., 0., 0.], "behind_requested_face"),
     ([2., 0., 0.], [1.5, 0., 0.], "face_out_of_frame"),
@@ -276,6 +424,36 @@ def test_opening_in_frame_beyond_artificial_ndc_depth_limit(monkeypatch):
     assert api._observe_opening(view, side, "port") == {
         "camera_pos": api.wrist_camera_position, "hits": []}
     api.locate_with_wrist_camera.assert_called_once_with("port", capture=False)
+
+
+def test_depth_mismatch_proposes_matching_plane_without_calling_pointing(monkeypatch):
+    api = API.__new__(API)
+    api.logger = Mock()
+    api.trajectory_step = 4
+    api.wrist_camera_position = [0., 0., 0.]
+    api.wrist_camera_orientation_q = [0., 0., 0., 1.]
+    api.cam_info = {"wrist": {"viewMatrix": np.eye(4)}}
+    api._capture_head_image_and_depth = Mock()
+    api.locate_with_wrist_camera = Mock()
+    y, z = np.meshgrid(np.linspace(-.036, .036, 20), np.linspace(-.41, -.39, 12))
+    patch = np.c_[np.full(y.size, .12), y.ravel(), z.ravel()]
+    monkeypatch.setattr("api.os.path.exists", lambda _: True)
+    monkeypatch.setattr("api.np.load", lambda _: np.full((256, 256), .4))
+    monkeypatch.setattr("api.utils.get_intrinsics_extrinsics", lambda *a: (None, None, np.eye(4), np.eye(4)))
+    monkeypatch.setattr("api.utils.project_3d_world_pos_to_2d_pixel", lambda *a: (128, 128))
+    monkeypatch.setattr("api.utils.sample_surface_depth", lambda *a: (.4, None))
+    monkeypatch.setattr("api.utils.get_world_point_world_frame", lambda *a, **kw: [.12, 0., -.4])
+    back_project = Mock(return_value=patch)
+    monkeypatch.setattr("touch.door_plane.depth_to_world", back_project)
+    view = {"mode": "overview", "id": "near#0", "target": [.20, 0., -.4], "side": "near"}
+    side = {"normal": [-1., 0., 0.], "tangent": [0., 1., 0.], "length": .20}
+
+    frame = api._observe_opening(view, side, "port", .012)
+    assert frame["face_shift"]["center"][0] == pytest.approx(.12)
+    assert frame["face_shift"]["normal"] == pytest.approx([-1., 0., 0.])
+    assert back_project.call_args.kwargs["roi"] != (0, 0, 256, 256)
+    assert api._observe_opening({**view, "face_corrected": True}, side, "port", .012) is None
+    api.locate_with_wrist_camera.assert_not_called()
 
 
 @pytest.mark.parametrize("measured, outcome", [(.023, "seated"), (.038, "tool_offset_mismatch")])

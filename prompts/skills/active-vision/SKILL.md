@@ -83,9 +83,9 @@ port = scan_opening(chassis_description, matching_port_description, opening_widt
 print(port["outcome"], port.get("coverage"))
 ```
 This open-hand scan needs no contact. When combining with `touch-guided-insertion`,
-omit `inspection_only` after verifying the held plug, reuse the same request if
-interrupted, and pass only a `confirmed` opening to seating. Port confirmation is
-not tactile seating success.
+scan before pickup. Reuse the same descriptions and width to resume or retrieve a
+confirmation after pickup. Omit `inspection_only` only if already holding a verified
+plug and no confirmation is cached. Port confirmation is not tactile seating success.
 
 **Moving target or a target that may enter view.** Watch a calibrated fixed view first
 instead of reusing a stale location to move the arm. For example, watch a clearly

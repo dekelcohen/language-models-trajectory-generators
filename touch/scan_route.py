@@ -8,27 +8,35 @@ from sim_adapter.transforms import approach_axis_from_euler, euler_from_quat, qu
 from touch.device_scan import FRANKA_REACH, _dist_to_rect, _seg_dist, estimate_footprint
 
 
-def estimate_low_deck(points, *, depth_tolerance=.004):
+def estimate_low_deck(points, *, depth_tolerance=.004, raw=None):
     """A low-deck prior, requested only for a horizontal base such as a laptop chassis."""
-    raw = estimate_footprint(points)
-    if not raw["ok"] or raw["height"] <= .3 * raw["width"]:
+    raw = estimate_footprint(points) if raw is None else raw
+    if not raw["ok"]:
         return raw
-    points = np.asarray(points, float)
+    points = np.asarray(points, float).reshape(-1, 3)
+    points = points[np.isfinite(points).all(axis=1)]
     z = points[:, 2]
     low, high = raw["z_bottom"], raw["z_top"]
-    levels = np.sort(z[(low - depth_tolerance <= z) & (z <= low + .4 * (high - low))])
+    plausible_raw = raw["height"] <= .3 * raw["width"]
+    fallback = raw if plausible_raw else {"ok": False, "reason": "low_deck_unresolved"}
+    if high - low <= 4 * depth_tolerance:
+        return fallback
+    levels = np.sort(z[(low - depth_tolerance <= z) & (z <= low + .6 * (high - low))])
     right = np.searchsorted(levels, levels + 2 * depth_tolerance, side="right")
     counts = right - np.arange(len(levels))
     if not len(counts):
-        return {"ok": False, "reason": "low_deck_unresolved"}
+        return fallback
     peak = int(counts.argmax())
-    if counts[peak] < max(60, .12 * np.isfinite(z).sum()):
-        return {"ok": False, "reason": "low_deck_unresolved"}
+    if counts[peak] < max(60, .12 * len(z)):
+        return fallback
     band = levels[peak:right[peak]]
+    if high - np.median(band) <= 2 * depth_tolerance:
+        return fallback
     deck = estimate_footprint(points[(z >= low - depth_tolerance) &
                                      (z <= np.median(band) + depth_tolerance)])
-    if not deck["ok"] or deck["height"] > .3 * deck["width"]:
-        return {"ok": False, "reason": "low_deck_unresolved"}
+    if (not deck["ok"] or deck["height"] > .3 * deck["width"]
+            or deck["length"] * deck["width"] < .4 * raw["length"] * raw["width"]):
+        return fallback
     return deck
 
 

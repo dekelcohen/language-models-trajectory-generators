@@ -11,6 +11,7 @@ from touch.device_scan import (
     hand_yaw,
     label_sides,
     plan_side_views,
+    refine_footprint,
     scan_views,
     shortest_yaw_delta,
     transit_waypoints,
@@ -78,6 +79,32 @@ def test_low_deck_fit_does_not_promote_a_lid_to_the_port_face():
     assert fit["z_bottom"] == pytest.approx(bottom, abs=.01)
     assert abs(wrap_half_turn(fit["yaw"] - yaw)) < .03
 
+
+def test_low_deck_rejects_lid_returns_even_when_raw_fit_still_looks_low():
+    deck = box_points([.46, .22], 0., z0=.08)
+    xx, zz = np.meshgrid(np.linspace(.3, .62, 70), np.linspace(.103, .14, 15))
+    lid = np.c_[xx.ravel(), np.linspace(.32, .40, xx.size), zz.ravel()]
+    cloud = np.vstack([deck, lid])
+    raw = estimate_footprint(cloud)
+    assert raw["height"] < .3 * raw["width"] and raw["z_top"] > .125
+    fit = estimate_low_deck(cloud)
+    assert fit["z_top"] == pytest.approx(.10, abs=.005)
+    assert fit["width"] == pytest.approx(W, abs=.01)
+
+
+def test_footprint_correction_moves_one_face_and_rebuilds_corners():
+    fp = estimate_footprint(box_points([.46, .22], .42))
+    sd = fp["sides"]["-v"]
+    face = {"center": np.asarray(sd["midpoint"]) + .08 * np.asarray(sd["normal"]),
+            "normal": sd["normal"]}
+    revised = refine_footprint(fp, "-v", face)
+    assert revised is not None
+    assert revised["width"] == pytest.approx(fp["width"] + .08)
+    assert np.allclose(revised["sides"]["-v"]["midpoint"], face["center"], atol=2e-4)
+    assert revised["sides"]["+v"]["midpoint"] == pytest.approx(fp["sides"]["+v"]["midpoint"], abs=2e-4)
+    assert revised["sides"]["+u"]["length"] == pytest.approx(revised["width"], abs=2e-4)
+    assert label_sides(fp, [0., 0., 0.])[0]["axis_id"] == label_sides(revised, [0., 0., 0.])[0]["axis_id"]
+    assert refine_footprint(fp, "-v", dict(face, normal=sd["tangent"])) is None
 
 def test_transit_ignores_off_route_height_but_keeps_an_on_route_blocker():
     deck = estimate_footprint(box_points([.50, .30], 0.))

@@ -33,6 +33,7 @@ import config
 from sim_envs.pybullet.base import SimEnvBase
 
 ASSETS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "usb_laptop")
+CAPTURE_RES = 512
 
 #: Solver settings this scene needs (passed to GenesisAdapter(scene_options=...) before the scene
 #: exists): 2 substeps, box-box contacts and noslip, or a 12 g plug squeezes through a 0.3 mm gap.
@@ -284,6 +285,10 @@ class SimEnvUSB(SimEnvBase):
                   "(only the wrist camera can see it)", flush=True)
 
     def apply(self, env):
+        config.image_width = config.image_height = CAPTURE_RES
+        self.sim.reserve_camera(CAPTURE_RES, CAPTURE_RES, fov=config.fov, near=config.near_plane,
+                                far=config.far_plane)
+        print(f"[Env] plug RGB-D capture: {CAPTURE_RES} x {CAPTURE_RES} (head and wrist)", flush=True)
         # GUI / spherical-view camera (the default headless head camera is the fixed
         # config.head_camera_position): on the port face's outward side, 30 deg off its normal toward
         # the robot (-y), looking down 30 deg at a point 9 cm in front of the port and the pedestal.

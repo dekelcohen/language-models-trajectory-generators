@@ -14,7 +14,21 @@ metadata:
 
 # Touch-guided insertion
 
-1. **Verify the pickup.** Load `verify-precision-grasp`. For a small plug use the head point to
+1. **Scan the fixed device with an empty, open hand before pickup.** For a roughly rectangular
+   device, describe the base alone (e.g. low horizontal chassis, excluding the lid and table).
+   Supply the observed opening width or a connector-category prior, in metres:
+   ```python
+   s = scan_opening(base_description, port_description, opening_width_m,
+                    low_deck=True, inspection_only=True)
+   ```
+   Use `low_deck=True` only for a low horizontal chassis. Keep the same descriptions and width in
+   later subtasks to retrieve the cached confirmation. The scan checks reachable sides and stops
+   after confirming from two distinct views. An interrupted scan retains inspected views and
+   each depth-backed candidate's close-view budget. A blocked move can be retried only from a new
+   measured position. Unseen sides are not evidence of absence. Do not move the device or switch
+   off the guard. If instructed to pick up only, skip this scan.
+
+2. **Verify the pickup.** Load `verify-precision-grasp`. For a small plug use the head point to
    aim one close-up wrist view, not to close the jaws. In that capture, resolve the housing
    center and its opposing short-axis surfaces. Locate the tip separately if visible. For
    example, if a tip query returns the same point as the housing, don't average them or sweep
@@ -57,7 +71,7 @@ metadata:
    If `tip_not_horizontal` is reported, check whether depth hit a finger or the background
    before deciding that the connector is physically tilted.
 
-2. **Resolve the held tip, then scan the fixed device once.** If the test lift passed but
+3. **Resolve the held tip.** If the test lift passed but
    the wrist view cannot distinguish both landmarks, use the fixed head camera as a
    different sightline, not another rigid wrist view of the same occlusion. Each capture
    records both cameras. For a missing or suspect wrist landmark, use
@@ -66,24 +80,8 @@ metadata:
    capture form a valid 3-D pair; do not throw away the good wrist point. Then call
    `verify_grasp(None, held_center, held_tip, for_insertion=True)`. This updates the same
    live grasp without putting the plug down. If still unresolved, stop before seating.
-   For a roughly rectangular device, use a segmentation description
-   for the base alone (e.g. the low horizontal keyboard deck/chassis meeting the support,
-   excluding the upright screen, lid and table). Don't treat an isolated vertical screen
-   as the base. Never switch off the motion guard to reach a blocked or unreachable view.
-   Supply the observed opening width or a connector-category prior, in metres:
-   ```python
-   s = scan_opening(base_description, port_description, opening_width_m, low_deck=True)
-   ```
-   Use `low_deck=True` for a low horizontal chassis with a separate taller lid or attachment;
-   omit it for upright devices.
-   This is the port-specific variant of the `active-vision` skill; use this scan instead
-   of collecting redundant generic snapshots. The route uses the measured footprint,
-   robot base and observed obstacles. It checks a
-   plausible opening with a second view before moving to another face, then stops if
-   confirmed. Multiple dots in one image are not confirmations. A cropped or hidden side
-   is not evidence that the port is absent. Use the same descriptions and width across
-   subtasks: an interrupted scan retains inspected views and the two-view refinement budget
-   for that fixed device. A blocked move can be retried only from a new measured position.
+   If the task starts with a plug already held and there is no cached confirmation, use the
+   same `scan_opening` call without `inspection_only` after verifying the held tip.
    `grasp_recheck_required` means the guard stopped a jam but still measured a hold and
    unchanged jaw gap. Do not open the jaws or repeat the blocked move. With the guard
    on, retreat along a checked clear direction for at least 15 mm measured displacement.
@@ -94,7 +92,9 @@ metadata:
    aggregate unrelated points from one face, or repeatedly ask for a top edge. A top-edge
    point is optional rejection evidence, not an insertion target.
 
-3. **Seat the confirmed opening.** Only on `s["outcome"] == "confirmed"`:
+4. **Seat the confirmed opening.** Retrieve `s` by repeating the exact scan request from
+   step 1 if it was confirmed in a previous subtask; a cached confirmation does not move the arm.
+   Only on `s["outcome"] == "confirmed"`:
    ```python
    r = seat_scanned_opening(s, insertable_tip_length_m, opening_width_m)
    ```

@@ -1037,17 +1037,29 @@ class API:
                                              max_speed=config.CLOSED_GRIPPER_MAX_SPEED,
                                              max_rot_speed=config.CLOSED_GRIPPER_MAX_ROT_SPEED)
         except GraspGuardStopped:
+            self.logger.info(WARNING + f"[port scan] guard stopped move to {waypoint}" + ENDC)
             if not require_verified:
                 raise
             return False
         end = read_pose()
-        if end is None or not motion or not motion.get("reached") or motion.get("guard"):
-            return False
-        rotation_match = abs(np.dot(quat_from_euler(end[3:]), quat_from_euler(waypoint[3:])))
-        return (np.linalg.norm(np.subtract(end[:3], waypoint[:3])) <= self._SCAN_POSITION_TOLERANCE_M
-                and rotation_match >= math.cos(math.radians(5)))
+        motion = motion or {}
+        position_error = rotation_error = None
+        if end is not None:
+            position_error = float(np.linalg.norm(np.subtract(end[:3], waypoint[:3])))
+            rotation_match = abs(np.dot(quat_from_euler(end[3:]), quat_from_euler(waypoint[3:])))
+            rotation_error = math.degrees(2 * math.acos(min(1., rotation_match)))
+        if (end is not None and motion.get("reached") and not motion.get("guard")
+                and position_error <= self._SCAN_POSITION_TOLERANCE_M and rotation_error <= 10.):
+            return True
+        self.logger.info(WARNING + f"[port scan] motion_stalled goal={waypoint} measured={end} "
+                         f"position_error_m={position_error} rotation_error_deg={rotation_error} "
+                         f"reached={motion.get('reached')} guard={motion.get('guard')}" + ENDC)
+        return False
 
     def _observe_opening(self, view, side, description, opening_width=None):
+        from touch.door_plane import depth_to_world
+        from touch.scan_opening import measure_opening_face
+
         self._capture_head_image_and_depth()
         cam_pos, cam_q = self.wrist_camera_position, self.wrist_camera_orientation_q
         info = (self.cam_info or {}).get("wrist") or {}
@@ -1072,9 +1084,25 @@ class API:
         if proj is None or view_matrix is None:
             return skipped("uncalibrated_camera")
         tangent = np.asarray(side["tangent"])
+        normal = np.asarray(side["normal"])
+        eye = np.asarray(cam_pos)
+
+        def local_face(u, v, xyz):
+            axial_depth = (view_matrix @ np.r_[xyz, 1.])[2]
+            if not np.isfinite(axial_depth) or axial_depth >= 0:
+                return None
+            focal_pixels = max(abs(proj[0, 0]) * w, abs(proj[1, 1]) * h) / 2
+            radius = math.ceil(4 * opening_width * focal_pixels / -axial_depth)
+            radius = min(max(4, radius), max(h, w))
+            roi = (u - radius, v - radius, u + radius + 1, v + radius + 1)
+            points = depth_to_world(depth, cam_pos, cam_q, self.cam_info, stride=max(1, radius // 24),
+                                    camera="wrist", roi=roi)
+            return measure_opening_face(points, xyz, eye, opening_width)
+
         visible = False
         projected = 0
         errors = []
+        samples = []
         for p in (target, target + .25 * side["length"] * tangent, target - .25 * side["length"] * tangent):
             clip = proj @ view_matrix @ np.r_[p, 1.]
             # The image margin is lateral only; perspective depth is nonlinear.
@@ -1082,7 +1110,10 @@ class API:
                     or np.any(abs(clip[:2]) >= .95 * clip[3])):
                 continue
             projected += 1
-            u, v = utils.project_3d_world_pos_to_2d_pixel(cam_pos, cam_q, "wrist", (w, h), p, self.cam_info)
+            pixel = utils.project_3d_world_pos_to_2d_pixel(cam_pos, cam_q, "wrist", (w, h), p, self.cam_info)
+            if not pixel:
+                continue
+            u, v = pixel
             z, _ = utils.sample_surface_depth(depth, u, v)
             if z is None:
                 continue
@@ -1092,9 +1123,23 @@ class API:
             if errors[-1] <= .03:
                 visible = True
                 break
+            samples.append((u, v, p, surface))
         if not visible:
             if not projected:
                 return skipped("face_out_of_frame")
+            if opening_width is not None and view["mode"] == "overview" and not view.get("face_corrected"):
+                for u, v, aim, surface in samples:
+                    delta = surface - aim
+                    if not (.003 < abs(delta @ normal) <= .10 and abs(delta @ tangent) <= 3.5 * opening_width
+                            and abs(delta[2]) <= 2 * opening_width):
+                        continue
+                    face = local_face(u, v, surface)
+                    if face is not None and np.dot(face["normal"], normal) > .97:
+                        shift = float(np.dot(np.subtract(face["center"], aim), normal))
+                        if .003 < abs(shift) <= .10:
+                            self.logger.info(PROGRESS + f"[port scan] depth-plane correction proposed side={view['side']} "
+                                             f"shift={shift:.3f} normal_dot={np.dot(face['normal'], normal):.3f}" + ENDC)
+                            return {"face_shift": face}
             return skipped(f"face_not_depth_verified; projected={projected}, "
                            f"closest_error_m={min(errors, default=float('inf')):.3f}")
         pointing = {}
@@ -1115,21 +1160,21 @@ class API:
                              f"face pixels={np.round(pixels).astype(int).tolist()}" + ENDC)
             if view["mode"] == "close":
                 self._wrist_focus = (self._wrist_frame_id, pixels[0])
-                pointing["zoom"] = 2
+                pointing["zoom"] = view.get("zoom", 2)
+                self.logger.info(PROGRESS + f"[port scan] close refinement {view['id']} "
+                                 f"zoom={pointing['zoom']} target={view['target']}" + ENDC)
         hits = self.locate_with_wrist_camera(description, capture=False, **pointing)
         if hits and opening_width is not None:
-            from touch.door_plane import depth_to_world
-            from touch.scan_opening import measure_opening_face
-
-            points = depth_to_world(depth, cam_pos, cam_q, self.cam_info, stride=1, camera="wrist")
             for hit in hits:
-                face = measure_opening_face(points, hit["position"], np.asarray(cam_pos), opening_width)
+                pixel = utils.project_3d_world_pos_to_2d_pixel(
+                    cam_pos, cam_q, "wrist", (w, h), hit["position"], self.cam_info)
+                face = local_face(*pixel, hit["position"]) if pixel else None
                 if face:
                     hit["face"] = face
         return {"camera_pos": list(cam_pos), "hits": hits}
 
     def scan_opening(self, device_base, description, opening_width, wall_budget_s=100., *,
-                     low_deck=False, inspection_only=False, preferred_sides=()):
+                     low_deck=False, inspection_only=False, preferred_sides=(), max_close_per_candidate=4):
         """Resume a bounded scan for a fixed device; reuse observed views and confirmed openings."""
         from copy import deepcopy
         from touch.device_scan import SIDE_IDS, estimate_footprint
@@ -1139,6 +1184,8 @@ class API:
 
         if not (0 < opening_width < .15 and 0 < wall_budget_s <= 120):
             raise ValueError("use a positive opening width (metres) and a scan budget of at most 120 s")
+        if not isinstance(max_close_per_candidate, int) or not 0 <= max_close_per_candidate <= 4:
+            raise ValueError("max_close_per_candidate must be an integer from 0 to 4")
         preferred_sides = tuple(preferred_sides)
         if any(side not in SIDE_IDS for side in preferred_sides) or len(set(preferred_sides)) != len(preferred_sides):
             raise ValueError("preferred_sides must be distinct robot-relative sides: near, right, far, left")
@@ -1172,7 +1219,15 @@ class API:
             _, depth = self._capture_head_image_and_depth()
             obstacles = self._scan_obstacles(depth, self._load_head_robot_mask())
         else:
-            fit = estimate_low_deck if low_deck else estimate_footprint
+            def fit(points):
+                raw = estimate_footprint(points)
+                deck = estimate_low_deck(points, raw=raw) if low_deck else raw
+                if low_deck and raw["ok"]:
+                    self.logger.info(PROGRESS + "[port scan] raw footprint "
+                                     f"{raw['length']:.3f} x {raw['width']:.3f} m, "
+                                     f"z={raw['z_bottom']:.3f}..{raw['z_top']:.3f} m; "
+                                     f"low deck={'accepted' if deck['ok'] else deck['reason']}" + ENDC)
+                return deck
             source = "head"
             cloud = self._scan_cloud(device_base)
             footprint = fit(cloud[0]) if cloud is not None else None
@@ -1204,7 +1259,7 @@ class API:
                 or info.get("viewMatrix") is None or info.get("projectionMatrix") is None):
             return {"outcome": "wrist_unavailable"}
         _, _, projection, view = utils.get_intrinsics_extrinsics(
-            config.image_height, "wrist", self.wrist_camera_position,
+            self.head_image_size[1], "wrist", self.wrist_camera_position,
             self.wrist_camera_orientation_q, self.cam_info)
         optics = WristOptics.from_capture(projection, view, start, info.get("virtual_mount"))
         # A held scan should still clear the chassis when motion ends short of its target.
@@ -1224,7 +1279,8 @@ class API:
         scan = scan_port(footprint, obstacles, base, read_pose, move,
                          lambda view, side: self._observe_opening(view, side, description, opening_width),
                          opening_width, deadline, progress=progress, transit=transit,
-                         preferred_sides=preferred_sides, optics=optics, hand_radius=hand_radius)
+                         preferred_sides=preferred_sides, optics=optics, hand_radius=hand_radius,
+                         max_close_per_candidate=max_close_per_candidate)
         if scan["outcome"] == "grasp_unavailable":
             if inspection_only:
                 scan["outcome"] = "open_hand_or_calibration_required"
@@ -1268,7 +1324,8 @@ class API:
 
             def transit(start, goal):
                 return scan_transit_route(start, goal, footprint, obstacles, base,
-                                          config.gripper_depth_offset_franka)
+                                          config.gripper_depth_offset_franka,
+                                          hand_radius=.05 + self._SCAN_POSITION_TOLERANCE_M)
 
         self._seat_attempts.add(token)
         result = seat_opening(

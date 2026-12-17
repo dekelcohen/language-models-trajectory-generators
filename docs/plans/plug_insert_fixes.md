@@ -5,6 +5,10 @@ Evidence: the five latest HF rollouts (2026-12-13, `plug_*_aws_sonnet55_terra_*`
 Follow `.github/copilot-instructions.md`: pixels + proprioception only, no sim-state leaks into
 prompts or decisions, no scene-tuned numbers, category priors stated as priors.
 
+Dec 17 batch: T0, T3, T4, T6 and T8 are implemented, plus the stall diagnostics from T7.
+The [implementation status](../status/usb_insert.md#dec-17-implementation-batch) separates
+local verification from paid rollout validation.
+
 ## Root causes (evidence)
 
 | # | Root cause | Where in code | Runs |
@@ -13,7 +17,7 @@ prompts or decisions, no scene-tuned numbers, category priors stated as priors.
 | R2 | The port scan never confirms: (a) no transit route, (b) `motion_stalled`, (c) `face_not_depth_verified` (6-12 cm error) because the footprint box is unstable (0.341 x 0.198 vs 0.351 x 0.281 m for the same laptop), (d) at most 2 close refinements, and neighbouring slots make the side `ambiguous` | `touch/scan_route.py` `scan_transit_route`; `api.py` `_move_scan_eef` (~1014), `_observe_opening` (~1050); `touch/port_scan.py` `scan_port`; `touch/scan_opening.py` | 214151, 220551 |
 | R3 | Scanning while holding: a stall or contact makes the jaw gap drift more than `GRASP_JAW_DRIFT_M` (3 mm), `get_grasp_info` erases `verified`, then `_scan_pose` is None and every remaining side returns `grasp_unavailable`. Contacts sometimes eject the plug (sim blow-up) | `api.py` `get_grasp_info` (~2272), `_scan_pose` (993), `_record_guard_trip` (2182) | 220551, 205128 |
 
-## Current flow (for orientation)
+## Baseline flow (before the fixes)
 
 1. **Pre-grasp.**
    - Head pointing gives a coarse point.

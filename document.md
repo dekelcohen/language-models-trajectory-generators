@@ -1855,7 +1855,12 @@ budget expires; use an external watchdog for an in-flight call that stops return
 
 ## Plug insertion: pickup, in-hand tip, and seating
 
-1. **Find and pick up the plug.** Head-camera pointing is a coarse search center, not a
+See [Plug insertion flow](docs/plug_insertion_flow.md) for states, examples, and recovery.
+
+1. **Scan the fixed device before pickup.** Use `scan_opening(..., inspection_only=True)`
+   with an empty open hand. Confirmation requires two distinct views, not all sides.
+   Keep the same descriptions and width to reuse the confirmation after pickup.
+2. **Find and pick up the plug.** Head-camera pointing is a coarse search center, not a
    grasp target. Use one close wrist RGB-D view to locate the housing and its two opposing
    short-axis surfaces. Reuse that frame for all queries. For example, if the housing is
    visible but the stand hides the tip, plan the pinch from the housing; take a second
@@ -1865,15 +1870,14 @@ budget expires; use an external watchdog for an in-flight call that stops return
    `fingertip_to_command_pose` before generating a trajectory, then check the measured
    fingertip position before closing. Do not use the top of a bounding box that may
    include the stand.
-2. **Check the pickup, then resolve the held tip.** After closing, a short lift and a stable
+3. **Check the pickup, then resolve the held tip.** After closing, a short lift and a stable
    jaw gap are measured evidence. The reviewer determines whether the intended plug left
    its support and stayed held. A good pickup can return `insertion_ready=False` if the
    camera cannot distinguish its tip. Keep the plug held. In the next subtask take one
    useful fresh RGB-D view of the held plug, not another blind pickup.
-3. **Scan the opening and seat.** With a live held-tip pose, inspect the reachable sides
-   of the fixed device until a plausible match is confirmed from two distinct views. An
-   interrupted scan retains its inspected views and refines a candidate before crossing
-   to an unnecessary face. For a low chassis, fit the low horizontal band while keeping
+4. **Seat.** If the task starts with a verified plug already held and has no cached
+   confirmation, a held scan remains available. An interrupted scan retains its inspected
+   views and candidate-specific refinement budgets. For a low chassis, fit the low horizontal band while keeping
    taller returns as obstacles, then check direct, perimeter, and raised routes against
    the measured cloud and flange reach. A cropped laptop side is unknown, not evidence
    that no port exists. `grasp_recheck_required` means a jam stopped motion but the

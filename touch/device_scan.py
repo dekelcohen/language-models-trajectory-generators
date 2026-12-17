@@ -238,6 +238,38 @@ def estimate_footprint(points, table_z=None, *, min_points=60, cell_m=0.01, min_
     }
 
 
+def refine_footprint(footprint, axis_id, face, *, max_shift_m=.10):
+    """Translate one face to an agreeing depth plane without rotating the other faces."""
+    side = footprint["sides"][axis_id]
+    normal = np.asarray(side["normal"])
+    agreement = float(np.dot(normal, face["normal"]))
+    shift = float(np.dot(np.subtract(face["center"], side["midpoint"]), normal))
+    if not (agreement > .97 and .003 < abs(shift) <= max_shift_m):
+        return None
+
+    center, u, v = (np.asarray(footprint[k]) for k in ("center", "u", "v"))
+    axis = u if axis_id.endswith("u") else v
+    sign = 1 if axis_id.startswith("+") else -1
+    length = footprint["length"] + (shift if axis_id.endswith("u") else 0.)
+    width = footprint["width"] + (shift if axis_id.endswith("v") else 0.)
+    if min(length, width) < .02:
+        return None
+    center = center + .5 * shift * sign * axis
+    corners = [center + su * length / 2 * u + sv * width / 2 * v
+               for su, sv in ((1, 1), (-1, 1), (-1, -1), (1, -1))]
+    sides = {}
+    for key, old in footprint["sides"].items():
+        along_u = key.endswith("u")
+        half, along_half = (length / 2, width / 2) if along_u else (width / 2, length / 2)
+        mid = center + half * np.asarray(old["normal"][:2])
+        extent = along_half * np.asarray(old["tangent"][:2])
+        sides[key] = dict(old, length=_r(2 * along_half), midpoint=_r([*mid, old["midpoint"][2]]),
+                          endpoints=_r([mid - extent, mid + extent]))
+    return dict(footprint, center=_r(center), corners=_r(corners), length=_r(length), width=_r(width),
+                sides=sides, yaw_ambiguous=abs(length - width) < .1 * max(length, width),
+                label_center=footprint.get("label_center", footprint["center"]))
+
+
 def label_sides(footprint, arm_base):
     """Robot-relative side ids, as seen from the arm base looking at the device.
 
@@ -246,7 +278,7 @@ def label_sides(footprint, arm_base):
     falls into, measured from the direction device -> base. Returns the four side dicts (copies, with
     ``id`` and ``facing_base_deg``) in that order."""
     _check(footprint)
-    c = np.asarray(footprint["center"], float)
+    c = np.asarray(footprint.get("label_center", footprint["center"]), float)
     b = np.asarray(arm_base, float).ravel()[:2]
     d = b - c
     ref = math.atan2(d[1], d[0]) if np.hypot(*d) > 1e-6 else math.pi  # base on top: assume base at -x
@@ -488,8 +520,7 @@ def plan_side_views(footprint, arm_base, ee_pose=None, *, mode="overview", sides
                 target += (np.asarray(focus) - target) @ tangent * tangent
                 target[2] = focus[2] if focus_face is not None else np.clip(
                     focus[2], footprint["z_bottom"], footprint["z_top"])
-                angle = (-24., 24., 0.)[i % 3]
-                headings = (angle, angle * 1.5) if angle else (0.,)
+                headings = ((-24., -36.), (24., 36.), (0.,), (-48., 48.))[i % 4]
             else:
                 e0, e1 = np.asarray(sd["endpoints"])
                 target[:2] = e0 + f * (e1 - e0)

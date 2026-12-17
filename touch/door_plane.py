@@ -19,14 +19,15 @@ import math
 import numpy as np
 
 
-def depth_to_world(depth, cam_pos, cam_q, cam_info=None, stride=2, robot_mask=None, camera="head"):
+def depth_to_world(depth, cam_pos, cam_q, cam_info=None, stride=2, robot_mask=None, camera="head", roi=None):
     """Back-project every ``stride``-th depth pixel to world points (N, 3) with the calibrated
     camera (``utils.get_world_point_world_frame``); robot-masked pixels are skipped."""
     import utils
     H, W = depth.shape[:2]
+    x0, y0, x1, y1 = (0, 0, W, H) if roi is None else roi
     out = []
-    for v in range(0, H, stride):
-        for u in range(0, W, stride):
+    for v in range(max(0, y0), min(H, y1), stride):
+        for u in range(max(0, x0), min(W, x1), stride):
             if robot_mask is not None and robot_mask[v, u]:
                 continue
             d = float(depth[v, u])
