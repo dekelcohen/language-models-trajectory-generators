@@ -5,9 +5,12 @@ Evidence: the five latest HF rollouts (2026-12-13, `plug_*_aws_sonnet55_terra_*`
 Follow `.github/copilot-instructions.md`: pixels + proprioception only, no sim-state leaks into
 prompts or decisions, no scene-tuned numbers, category priors stated as priors.
 
-Dec 17 batch: T0, T3, T4, T6 and T8 are implemented. T7 now has checked ring routes,
-an off-chassis wrist turn and rejection/stall diagnostics; its IK preflight and clearance
-policy changes remain open.
+Dec 17 batch: T0, T4, T6 and T8 are implemented. T3 has scan-first prompts and an
+API cache, but the planner did not advance after valid scan confirmations in two
+rollouts. Carry the structured confirmation into planner state instead of relying
+on the visual reviewer or on regenerating the same cache key. T7 now has checked
+ring routes, an off-chassis wrist turn and rejection/stall diagnostics; its IK
+preflight and clearance policy changes remain open.
 The [implementation status](../status/usb_insert.md#dec-17-implementation-batch) separates
 local verification from paid rollout validation.
 

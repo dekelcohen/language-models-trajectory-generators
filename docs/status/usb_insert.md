@@ -19,8 +19,11 @@ Genesis SUCCESS 1/1 on 2026-11-12, 71 deg, after the force-limited press / torsi
   shallow. An agreeing local depth plane can move one footprint face and re-aim
   an overview once, without relaxing the opening depth gate or adding a port vote.
   Pointed hits more than 30 mm normal to the current face are rejected even if a
-  local plane fit exists. The rotated pre-fix run produced a spurious two-vote
-  confirmation on the opposite face, 416.5 mm from the target (evaluation only).
+  local plane fit exists. The rotated pre-fix run produced three spurious
+  two-vote confirmations on the opposite face, 416.5-417.0 mm from the target.
+  The first was 142.9 mm from its modeled face and would have been rejected;
+  the later hits were only 27.5 and 14.6 mm from their modeled faces and would
+  still pass. Face proximity does not establish connector identity.
 - T8: Genesis connector scenes capture both RGB-D views at 512 x 512. The vision
   pipeline uses the captured dimensions even when the env runs in a separate process.
 - T7 partial: a failed direct route can try both arcs on an inflated ring around the
@@ -34,6 +37,37 @@ The rollout configuration is `-lm copilot-claude-sonnet-5.5` with
 135 tests and 14 subtests, including shared camera and PyBullet regressions.
 A CPU Genesis smoke test captured valid 512 x 512 RGB-D and calibration for both
 cameras (about 0.06 s per capture after initialization).
+
+The rotated case uses a 154-degree laptop heading, a 32-degree plug yaw, and an
+HDMI distractor. The reference case uses a 180-degree heading, a 0-degree plug
+yaw, and no distractor. Both use a USB-A target and the same scan-first task.
+Port errors in this section compare logged predictions with simulator truth
+offline; this truth is never available to the policy.
+
+The reference scan localized the actual port to 2.0 mm with two views, but the
+planner continued inspection rather than treating the scanner's confirmation as
+a completed inspection subtask. In the rotated retest, one seven-waypoint ring
+transit reached the turn waypoint at about 126 mm fingertip height. The wrist
+turn then stopped 119 mm and 61 degrees from its goal without reporting a guard
+trip. A geometrically clear route was not enough: T7 still needs pose/IK checks
+through the wrist turn, and T9 still needs fallback camera views for unreachable sides.
+
+| Private HF rollout | Observed outcome | Metered AIC |
+|---|---|---:|
+| [Reference v2](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-17/usb_reference_sonnet55_terra_scanfirst_v2) | Correct scan (2.0 mm); no verified pickup or seat. | 228.25 |
+| [Rotated v2, before ring and off-face gate](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-17/usb_rotated_sonnet55_terra_scanfirst_v2) | Three wrong-face confirmations; measured lifts passed, but the hold was later lost or the jaw gap changed. No verified held tip or seat. | 231.22 |
+| [Rotated ring retest](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-17/usb_rotated_sonnet55_terra_ring_retest) | A four-waypoint ring transit preceded the left-face overview and zoom-2 close vote. Correct scan (2.5 mm); no verified pickup or seat. No off-face rejection count was logged. | 214.44 |
+| [Reference preflight abort](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-17/usb_reference_sonnet55_terra_segmentation_preflight_abort) | Segmentation backend setup blocked the trial. | 15.65 |
+| [Rotated preflight abort](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-17/usb_rotated_sonnet55_terra_segmentation_preflight_abort) | Same preflight issue; no insertion. | 13.85 |
+
+All three full trials stopped at the 35-minute wall limit without completing the
+task. Total reported rollout usage was 703.42 AIC, excluding CLI implementation
+work and requests that stopped before reporting usage. The rotated comparison
+shows a correct localization in the retest, not isolated evidence for the
+off-face gate or an improved seating rate. Next priorities: carry the structured
+scan confirmation across planner subtasks, verify connector identity before
+treating nearby votes as a match, and continue T7/T9 and T1/T2 for motion and
+grasp recovery.
 
 ## Dec 12 evidence review: a held plug is not yet a verified tool pose
 
