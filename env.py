@@ -338,6 +338,7 @@ class Environment:
         #: The active SimAdapter. Everything below - and every sim-env profile - issues
         #: primitives through it, so this class has no simulator import at all.
         self.sim = sim
+        self._strict_setup = getattr(args, "sim", None) == "mujoco"
         self.simenv = get_simenv(self.task, sim)
         self._apply_required_robot(args)
 
@@ -370,6 +371,8 @@ class Environment:
         try:
             self.simenv.apply(self)
         except Exception as e:
+            if self._strict_setup:
+                raise
             print("[Env] Warning: failed to apply SimEnv overrides:", e)
             traceback.print_exc()
 
@@ -385,6 +388,8 @@ class Environment:
         try:            
             self.simenv.load_assets(self)
         except Exception as e:
+            if self._strict_setup:
+                raise
             print("[Env] Warning: failed to load SimEnv assets:", e)
             traceback.print_exc()
 
@@ -392,6 +397,8 @@ class Environment:
         try:
             self.simenv.tune_physics()
         except Exception as e:
+            if self._strict_setup:
+                raise
             print("[Env] Warning: failed to tune SimEnv physics:", e)
             traceback.print_exc()
 
@@ -884,7 +891,7 @@ def run_simulation_environment(args, env_connection, logger, sim=None):
     except Exception:
         _coords_section = config.three_d_coordinates_prompt_section
     # Query environment-specific state via polymorphic get_state    
-    sim_state = env.simenv.get_state()
+    sim_state = {} if sim_name == "mujoco" else env.simenv.get_state()
     
     
     
@@ -1196,7 +1203,7 @@ def run_simulation_environment(args, env_connection, logger, sim=None):
                 except Exception:
                     eef_pos = list(map(float, config.ee_start_position))
                 try:
-                    sim_state = env.simenv.get_state()
+                    sim_state = {} if sim_name == "mujoco" else env.simenv.get_state()
                 except Exception:
                     sim_state = {}
                 try:
@@ -1303,7 +1310,13 @@ def run_sim_demo(task_p='door', disable_forces: bool = False,
     logger = init_loguru_logger(f"env_{sim_name}.log")
     try:
         tag = "[Env GUI]" if gui else "[Env Direct]"
+        if sim_name == "mujoco":
+            from sim_envs.molmospaces.tasks import validate_mujoco_task
+            validate_mujoco_task(task_p)
         sim = get_adapter(sim_name)
+        if sim_name == "mujoco":
+            sim.reserve_camera(config.image_width, config.image_height, fov=config.fov,
+                               near=config.near_plane, far=config.far_plane)
         sim.connect(gui=gui)
         sim.set_asset_search_path()
         sim.set_gravity(0, 0, -9.81)
@@ -1313,6 +1326,10 @@ def run_sim_demo(task_p='door', disable_forces: bool = False,
             mode = "default"
             robot = "franka"
             task = task_p
+
+        if sim_name == "mujoco":
+            _Args.sim = sim_name
+            os.makedirs(config.trajectory_folder, exist_ok=True)
 
         env = Environment(_Args, sim)
         # Same ordering as the production path (run_simulation_environment): the sim-env
@@ -1527,6 +1544,8 @@ def run_sim_demo(task_p='door', disable_forces: bool = False,
                               f"# quaternion = [{b_orn_q[0]:.4f}, {b_orn_q[1]:.4f}, {b_orn_q[2]:.4f}, {b_orn_q[3]:.4f}]")
                 time.sleep(0.01)
     except Exception as e:
+        if sim_name == "mujoco":
+            raise
         print(tag + " Exception:", e)
         traceback.print_exc()
     finally:

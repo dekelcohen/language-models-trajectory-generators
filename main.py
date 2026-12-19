@@ -54,9 +54,42 @@ TASK_DEFAULT_LM = {"usb": ("copilot-claude-sonnet-5.5", "medium")}
 # Per-task --wrist-pointing-model default (research/touch/pointing_bench.py: gemini-3.8-flash hit the usb
 # port within 5 mm in 57% of wrist views at low effort, 6.5 s/call, vs terra 7-21%, 14-17 s).
 TASK_DEFAULT_WRIST_POINTING = {"usb": "or-google/gemini-3.8-flash"}
+DEFAULT_SIM = "pybullet"
+
+
+def _resolve_sim_and_robot(args):
+    """``--sim`` defaults to None so an explicit choice is detectable: ``molmospaces:*``
+    tasks pick ``mujoco`` (and force ``-r franka``, which api.py branches on in this
+    process); every other task keeps the legacy default ``pybullet``."""
+    from sim_envs.molmospaces.tasks import is_molmo_task, validate_mujoco_task
+
+    task = getattr(args, "task", None)
+    explicit = getattr(args, "sim", None)
+    if is_molmo_task(task):
+        try:
+            validate_mujoco_task(task)
+        except ValueError as exc:
+            raise SystemExit(f"error: --task {task}: {exc}")
+        if explicit not in (None, "mujoco"):
+            raise SystemExit(f"error: molmospaces:* tasks require --sim mujoco (got --sim {explicit})")
+        args.sim = "mujoco"
+        if getattr(args, "robot", None) != "franka":
+            print(f"[main] {task}: forcing -r franka (was {getattr(args, 'robot', None)})")
+            args.robot = "franka"
+    elif explicit is None:
+        args.sim = DEFAULT_SIM
+    elif explicit == "mujoco":
+        try:
+            validate_mujoco_task(task)
+        except ValueError as exc:
+            raise SystemExit(f"error: --task {task}: {exc}")
+        if getattr(args, "robot", None) != "franka":
+            raise SystemExit("error: --sim mujoco --task grasp requires --robot franka")
+    return args
 
 
 def resolve_task_defaults(args):
+    _resolve_sim_and_robot(args)
     if getattr(args, "wrist_pointing_model", None) is None:
         args.wrist_pointing_model = TASK_DEFAULT_WRIST_POINTING.get(args.task)
     if args.language_model is None:
@@ -84,13 +117,15 @@ def build_arg_parser():
     simg = parser.add_argument_group("simulator, robot & task")
     simg.add_argument("-r", "--robot", choices=["sawyer", "franka"], default="sawyer", help="select robot")
     simg.add_argument("--touch", action=argparse.BooleanOptionalAction, default=True, help="touch-guided skills (force-feedback insertion via insert_with_touch); active only on simulators with torque control (genesis). --no-touch hides the skill and disables the API (default: True)")
-    simg.add_argument("-s", "--sim", choices=["pybullet", "genesis", "metaworld"], default="pybullet", help="select simulator backend (genesis runs in its own conda env; see GENESIS_PYTHON / GENESIS_CONDA_ENV)")
+    simg.add_argument("-s", "--sim", choices=["pybullet", "genesis", "mujoco", "metaworld"], default=None, help="select simulator backend (default: pybullet; mujoco for molmospaces:* tasks). genesis/mujoco run in their own env; see GENESIS_PYTHON / MUJOCO_PYTHON")
     simg.add_argument("--transport", choices=["auto", "pipe", "ws"], default="auto", help="connection transport override; auto: pipe for pybullet, ws for metaworld")
     simg.add_argument("--task", type=str, default="sawyer_door_v3",
                         help="task/environment name. Metaworld (-s metaworld): the Metaworld env id. "
                              f"PyBullet: a sim-env task id, one of: {_pybullet_task_help()} "
                              "('sawyer_door_v3'/'franka_door' are aliases of 'door'). "
-                             "franka_kitchen:* tasks force -r franka. See --list-tasks.")
+                             "franka_kitchen:* tasks force -r franka. "
+                             "MuJoCo/MolmoSpaces: molmospaces:<task>[@asset|@FloorPlanN] "
+                             "(selects -s mujoco, forces -r franka). See --list-tasks.")
     simg.add_argument("--list-tasks", action="store_true",
                         help="print every available PyBullet sim-env task id (--task values) and exit")
     simg.add_argument("-m", "--mode", choices=["default", "debug"], default="default", help="select mode to run")
@@ -168,8 +203,14 @@ def print_task_ids():
             print(f"    {suite}:{task}")
     from sim_envs.registry import GENESIS_TASKS
     print(f"\nGenesis only (-s genesis -r franka): {', '.join(GENESIS_TASKS)}")
+    from sim_envs.molmospaces.tasks import list_task_ids as molmo_task_ids
+    print("\nMuJoCo / MolmoSpaces (selects -s mujoco, forces -r franka; "
+          "suffix @<asset_id> | @FloorPlanN[:<object>]):")
+    for t in molmo_task_ids():
+        print(f"    {t}")
     print("\nMetaWorld (-s metaworld) uses MetaWorld env ids instead, e.g. sawyer_door_v3.")
-    print("Inspect any scene in a GUI with:  python env.py --task <id>")
+    print("Inspect a PyBullet scene in a GUI with:  python env.py --task <id>")
+    print("For MuJoCo, use the MuJoCo env:  python sim_envs\\mujoco\\mujoco_env.py --task <id>")
 
 
 def print_skills(args):

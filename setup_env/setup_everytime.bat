@@ -33,6 +33,8 @@ if defined SSL_CERT_FILE if not exist "%SSL_CERT_FILE%" if exist "%CONDA_PREFIX%
 
 REM --- Use the local Genesis interpreter for the simulator subprocess ---
 if not defined GENESIS_PYTHON if not defined GENESIS_CONDA_ENV if exist "%PROJECT_HOME%\venvs\vlm_genesis\conda-meta\history" if exist "%PROJECT_HOME%\venvs\vlm_genesis\python.exe" set "GENESIS_PYTHON=%PROJECT_HOME%\venvs\vlm_genesis\python.exe"
+if not defined MUJOCO_PYTHON if not defined MUJOCO_CONDA_ENV if exist "%PROJECT_HOME%\venvs\vlm_mujoco\Scripts\python.exe" set "MUJOCO_PYTHON=%PROJECT_HOME%\venvs\vlm_mujoco\Scripts\python.exe"
+if not defined MOLMOSPACES_ASSETS for %%I in ("%PROJECT_HOME%") do set "MOLMOSPACES_ASSETS=%%~dI\molmo_assets"
 
 REM --- Navigate to project ---
 echo Using ROBOTICS_HOME="%ROBOTICS_HOME%"
@@ -50,6 +52,7 @@ echo Using NLP_HOME="%NLP_HOME%"
 
 REM --- robotic_perception + llm_providers repos py path ---
 for %%I in ("%NLP_HOME%\llm_providers") do set "PYTHONPATH=%PROJECT_HOME%\..\robotic_perception;%PROJECT_HOME%;%%~fI"
+for %%I in ("%NLP_HOME%\llm_providers") do if /i not "%%~fI"=="D:\NLP\llm_providers" if exist "D:\NLP\llm_providers\" set "PYTHONPATH=%PYTHONPATH%;D:\NLP\llm_providers"
 
 REM --- Red ERROR for every PYTHONPATH repo folder that is missing ---
 for /F %%a in ('echo prompt $E ^| cmd') do set "ESC=%%a"
@@ -79,4 +82,5 @@ git status
 echo.
 echo copilot --add-dir "%PROJECT_HOME%\..\robotic_perception"
 echo python main.py --task door -lm copilot-claude-opus-5.5 -r franka --sim pybullet --seg-provider moondream  --review-provider vlm:copilot-gpt-6.1-terra --delete-images --planner-perception-vlm copilot-gpt-6.1-terra --reasoning-effort medium
+echo python main.py --task molmospaces:open_drawer -c "open the drawer"
 echo Environment ready.

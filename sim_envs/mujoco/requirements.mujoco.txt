@@ -1,0 +1,20 @@
+# MuJoCo child env (--sim mujoco, MolmoSpaces tasks). Native Windows/Linux/macOS, CPU only.
+#
+# Create (Windows, behind an SSL-intercepting proxy conda/old pip fail; use the main
+# env's pip, which has truststore, to install into the new venv):
+#   python -m venv venvs\vlm_mujoco
+#   set SSL_CERT_FILE=
+#   python -m pip --python venvs\vlm_mujoco\Scripts\python.exe install -r sim_envs\mujoco\requirements.mujoco.txt
+# setup_env\setup_everytime.bat then sets MUJOCO_PYTHON automatically.
+mujoco>=3.17,<4
+numpy>=1.26.4
+opencv_python>=4.10.0
+Pillow>=10.1.0
+loguru>=0.7.3
+scipy>=1.11
+huggingface_hub>=1.0
+python-dotenv
+pyarrow
+zstandard
+truststore
+pytest

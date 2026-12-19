@@ -160,6 +160,11 @@ class SimAdapter(ABC):
         would delete exactly the links the app looks up by name.
         """
 
+    def load_mjcf(self, path: str, position=None, orientation_q=None,
+                  fixed_base: bool = True, scaling: float = 1.0) -> Any:
+        """Load MuJoCo-native model or scene assets when this backend supports them."""
+        raise NotImplementedError("This simulator does not support MJCF assets")
+
     @abstractmethod
     def remove_body(self, body: Any) -> None:
         ...

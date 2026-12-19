@@ -105,6 +105,18 @@ def get_simenv(task_name, sim=None):
 
         return SimEnvInsertKey(sim)
 
+    if lowered_full.startswith("molmospaces:"):
+        # MuJoCo-only suite with its own name grammar (@asset / @FloorPlanN / +mobile);
+        # validated by the shared parser, profile imported lazily. Not in list_task_ids().
+        from sim_envs.molmospaces.tasks import parse_task_name
+
+        spec = parse_task_name(name)
+        from sim_envs.molmospaces.simenv import SimEnvMolmo
+
+        instance = SimEnvMolmo(spec)
+        instance.sim = sim
+        return instance
+
     if ":" in name:
         suite, _, task = name.partition(":")
         suite = suite.strip().lower()

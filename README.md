@@ -382,7 +382,7 @@ After task execution, if the task was completed successfully, you will be able t
 
 ### Simulators (PyBullet / Genesis / adding your own)
 
-`main.py --sim {pybullet,genesis}` selects the physics engine (default `pybullet`). Both
+`main.py --sim {pybullet,genesis,mujoco}` selects the physics engine (default `pybullet`). All three
 back onto the **same** app logic (`env.py` / `robot.py` / `sim_envs/*`) through
 `sim_adapter.SimAdapter` — a single abstract interface for load/step/render/debug-draw
 primitives. Adding a scene or robot never means touching a simulator's API directly; you
@@ -393,10 +393,12 @@ sim_adapter/
   base.py            SimAdapter ABC - the one interface env.py/robot.py talk to
   pybullet_adapter.py PyBulletAdapter - thin wrapper over `pybullet`
   genesis_adapter.py  GenesisAdapter - thin wrapper over `genesis`
+  mujoco_adapter.py   MuJoCoAdapter - MuJoCo physics, IK and RGB-D capture
   camera_math.py      shared projection/view-matrix math (no simulator import)
   transforms.py       quaternion/euler convention conversions (xyzw<->wxyz, rad<->deg)
 sim_envs/
   genesis/genesis_env.py   Genesis child-process bootstrap (own conda env; see below)
+  mujoco/mujoco_env.py     MuJoCo child-process bootstrap (own Python env)
 ```
 
 **PyBullet** runs in-process. **Genesis** needs its own conda env (`vlm_genesis` by
@@ -438,7 +440,32 @@ python env.py --task door --sim pybullet              # PyBullet GUI (in-process
 <vlm_genesis>/python.exe sim_envs/genesis/genesis_env.py --task door --direct  # headless
 ```
 
-**Adding a third simulator (e.g. MuJoCo)** means implementing `SimAdapter` — nothing in
+**MuJoCo / MolmoSpaces** runs in a separate `vlm_mujoco` Python 3.11 environment and uses
+the same JSON-lines IPC, on `127.0.0.1:8771` by default. Windows setup:
+
+```bat
+python -m venv venvs\vlm_mujoco
+python -m pip --python venvs\vlm_mujoco\Scripts\python.exe install -r sim_envs\mujoco\requirements.mujoco.txt
+venvs\vlm_mujoco\Scripts\python.exe -m sim_envs.molmospaces.download_assets --scene FloorPlan1
+python main.py --task molmospaces:open_drawer -c "open the drawer"
+```
+
+`MUJOCO_PYTHON` overrides interpreter resolution; `MUJOCO_CONDA_ENV` selects a named
+environment. Override the endpoint with `MUJOCO_HOST` / `MUJOCO_PORT`. The native Windows
+asset cache defaults to `\molmo_assets` on the repository drive (use `MOLMOSPACES_ASSETS`
+to override); other platforms use `cache/molmospaces`. Use a short path on Windows.
+
+`molmospaces:*` selects MuJoCo and the Franka Panda automatically. Articulated tasks default
+to the `FloorPlan1` kitchen; use `@FloorPlanN[:object]` for another scene/target, or `@Fridge_1`
+for a standalone THOR object. Get an object archive with
+`python -m sim_envs.molmospaces.download_assets --objects "Kitchen Objects"` in the MuJoCo env.
+Use `--list-tasks` for available profiles or try `--sim mujoco --task grasp -r franka`
+as a non-Molmo smoke test. The adapter uses contact and friction only; model geometry and task
+metrics are for setup and child-side evaluation, not prompts. Mobile control, remote sim,
+torque control and the native FR3 MJCF profile are not part of this release.
+See [MolmoSpaces status](docs/status/molmospaces.md) for results and limitations.
+
+**Adding another simulator** means implementing `SimAdapter` — nothing in
 `env.py`, `robot.py` or `sim_envs/*` should need to change. In practice:
 * Implement every `SimAdapter` abstract method (`sim_adapter/base.py`); reuse
   `camera_math.py`/`transforms.py` wherever the convention differs from PyBullet's
@@ -446,13 +473,13 @@ python env.py --task door --sim pybullet              # PyBullet GUI (in-process
   MuJoCo's own quaternion convention is wxyz (like Genesis), so `transforms.py` needs no
   changes, just a call site.
 * Register it in `sim_adapter/factory.py` and `sim_adapter.SUPPORTED_SIMS`.
-* Decide in-process vs. child-process. If MuJoCo's Python bindings can share this repo's
-  `requirements.txt`, it can run in-process like PyBullet (simpler); if it needs
+* Decide in-process vs. child-process. If the bindings can share this repo's
+  `requirements.txt`, the simulator can run in-process like PyBullet (simpler); if it needs
   conflicting pins, mirror the Genesis child-process pattern
   (`providers/genesis_launcher.py` + `sim_envs/genesis/genesis_env.py` are templates —
   swap the launched script and the `import genesis` guard).
-* Add `tests/test_mujoco_vs_pybullet.py` on the `dump_sim_state.py` pattern (same goldens,
-  same tolerance split) and a `TestMujocoIpcContract` in `test_ipc_contract.py`
+* Add adapter semantics/cross-sim tests on the `dump_sim_state.py` pattern (same goldens,
+  same tolerance split) and IPC contract coverage in `test_ipc_contract.py`
   (`IpcContractMixin` is already shared, sim-agnostic).
 * Confirm depth semantics up front (`SimAdapter.depth_encoding`): MuJoCo's offscreen
   renderer returns linear depth like Genesis (`DEPTH_LINEAR_METRIC`), not PyBullet's

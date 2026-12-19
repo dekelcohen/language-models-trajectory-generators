@@ -318,6 +318,18 @@ def _setup_genesis_subproc(args, logger):
     return conn, proc
 
 
+def _setup_mujoco_subproc(args, logger):
+    """Launch the MuJoCo child (``vlm_mujoco`` env) - same transport as Genesis."""
+    from providers.mujoco_launcher import launch_mujoco_child
+
+    proc, host, port, _python_exe = launch_mujoco_child(args, logger)
+
+    from providers.json_ipc import JsonIpcConnection
+    conn = JsonIpcConnection(host, port, timeout=args.timeout)
+    conn.wait_until_ready(process=proc, timeout=120)
+    return conn, proc
+
+
 def _safe_terminate(proc, logger, name="simulator child process"):
     try:
         if proc is None:
@@ -570,11 +582,15 @@ def init_agent(args, logger):
         main_connection, server_proc = _setup_genesis_subproc(args, logger)
         ee_pos_for_prompt, _msg, coords_section, sim_state = read_env_handshake(main_connection, logger, ee_pos_for_prompt)
         process_cli_viz_point_arg(args, main_connection, logger)
+    elif args.sim == "mujoco":
+        main_connection, server_proc = _setup_mujoco_subproc(args, logger)
+        ee_pos_for_prompt, _msg, coords_section, sim_state = read_env_handshake(main_connection, logger, ee_pos_for_prompt)
+        process_cli_viz_point_arg(args, main_connection, logger)
     elif args.sim == "metaworld":
         main_connection, server_proc = _setup_metaworld_ws(args, logger)
     else:
         raise ValueError(
-            f"Unknown --sim {args.sim!r}. Supported: 'pybullet', 'genesis', 'metaworld'."
+            f"Unknown --sim {args.sim!r}. Supported: 'pybullet', 'genesis', 'mujoco', 'metaworld'."
         )
 
     if coords_section is None:

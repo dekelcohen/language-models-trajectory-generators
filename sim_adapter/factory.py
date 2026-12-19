@@ -4,7 +4,7 @@ Adapters are imported lazily: PyBullet and Genesis live in different conda envs 
 importing the wrong one would fail at module load.
 """
 
-SUPPORTED_SIMS = ("pybullet", "genesis")
+SUPPORTED_SIMS = ("pybullet", "genesis", "mujoco")
 
 
 def get_adapter(sim_name):
@@ -15,4 +15,7 @@ def get_adapter(sim_name):
     if name == "genesis":
         from sim_adapter.genesis_adapter import GenesisAdapter
         return GenesisAdapter()
+    if name == "mujoco":
+        from sim_adapter.mujoco_adapter import MuJoCoAdapter
+        return MuJoCoAdapter()
     raise ValueError(f"Unknown simulator '{sim_name}'. Supported: {sorted(SUPPORTED_SIMS)}")
