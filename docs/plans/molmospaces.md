@@ -74,10 +74,42 @@ angle. None logged the 50% benchmark threshold.
 Local packages (including partial videos, evidence images, and logs) are
 under `outputs/2026-12-20/molmo_*_ik_qa/`. The
 [private Hugging Face archive](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-20)
-contains the verified 22 H.264 clips and five metadata files. Full logs
-remain local. Visual success and benchmark success are independent; the
+contains the full packages: 22 H.264 clips, metadata, `summary.md`, logs and
+per-attempt images (the logs and images were added on 2026-12-20, after the
+first video-only upload). Visual success and benchmark success are independent; the
 package label follows the visual/planner outcome, and its metric records
 the child evaluation.
+
+## First-grasp diagnosis
+
+An evaluation-only script compared each logged handle estimate with the true
+handle box (from `scripted_open.handle_point`) at the closed pose:
+
+- The planner's pointing estimate fell on the handle bar in all five runs
+  (0 cm from its box; about 1 cm laterally from the bar axis). The planner
+  must not copy it into the subtask prompt, so the low-level agent detects
+  again.
+- The low-level agent's first `detect_object` (Moondream segmentation plus
+  depth) was 32-55 cm off in the kitchen fridge, `Fridge_1` and
+  `Microwave_1`. Each mask covered the robot arm, which the start pose
+  places between the head camera and the appliance (for example,
+  `cache/molmo_fridge1_ik_qa/seg_overlay_moondream_0.png`). Detection does
+  not exclude robot pixels, and the head camera renders at 256x256.
+- In `Fridge_10` the detection was on the bar, but the hand closed about
+  16 cm short of it (`grasp_eef_pos`), so that first miss was reach or
+  motion, not perception. In `Microwave_10` the first subtask moved the arm
+  clear, and the next detection was within 5 cm of the handle box.
+
+Candidate fixes, to evaluate before adopting:
+
+- Remove robot pixels from detection masks. The robot model and forward
+  kinematics are available on the real robot, but a self-mask is a new
+  perception step.
+- Start with the arm out of the head view, or detect after moving it clear.
+- Reject a detection that disagrees with the planner's pointing estimate by
+  more than a few centimetres, and point again.
+- Raise the head-camera resolution.
+- Check `reached` before closing the gripper.
 
 ## Next work
 

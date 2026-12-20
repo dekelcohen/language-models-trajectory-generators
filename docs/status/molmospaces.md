@@ -103,7 +103,8 @@ reviewer verdict or provider spend was available.
 The local package is `outputs/2026-12-19/molmo_drawer_copilot_opus/`
 (113 frames per camera, H.264 clips, attempt images, and logs).
 [Hugging Face media and metadata](https://huggingface.co/datasets/RoboTrick/vlm_traj_rollouts/tree/main/rollouts/2026-12-19/molmo_drawer_copilot_opus)
-were uploaded and verified. The full prompt, code, and console logs remain local.
+were uploaded and verified. `summary.md`, the logs, and the perception and attempt images
+were added on 2026-12-20.
 
 Remaining work includes hinge-task contact QA across perturbed assets,
 finished LLM validation, `pick_and_place`, native FR3, mobile
