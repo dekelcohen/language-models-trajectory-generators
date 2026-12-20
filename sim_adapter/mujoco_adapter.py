@@ -687,6 +687,8 @@ class MuJoCoAdapter(SimAdapter):
 
     def reset_joint_state(self, body, joint, position):
         m, d = self._ensure()
+        if getattr(self, "_last_ik", None) is not None and self._last_ik[1][0] == body:
+            self._last_ik = None
         jid = self._resolve_joint(body, joint)
         d.qpos[m.jnt_qposadr[jid]] = float(position)
         d.qvel[m.jnt_dofadr[jid]] = 0.0
@@ -844,10 +846,14 @@ class MuJoCoAdapter(SimAdapter):
         key = (body, link, tuple(position), None if orientation_q is None else tuple(orientation_q),
                None if rest is None else tuple(rest), upstream, max_iterations)
         last = getattr(self, "_last_ik", None)
+        current = d.qpos[qadr].copy()
         if last is not None and last[0] is m and last[1] == key:
-            for k, q in zip(chain, last[2]):
-                out[k] = float(q)
-            return out
+            # Continue a limited joint move only after the servos get close to the
+            # last command. Do not re-solve a stationary, infeasible pose every tick.
+            if not last[4] or np.max(np.abs(current - last[2])) > 0.025:
+                for k, q in zip(chain, last[2]):
+                    out[k] = float(q)
+                return out
 
         if last is None or last[0] is not m:
             self._ik_scratch = mujoco.MjData(m)
@@ -859,10 +865,32 @@ class MuJoCoAdapter(SimAdapter):
         jacr = np.zeros((3, m.nv))
         lam2 = 1e-4
 
-        def solve(seed):
-            s.qpos[qadr] = seed
-            best_q, best_err = seed.copy(), np.inf
-            for iteration in range(max(0, int(max_iterations)) + 1):
+        same_chain = last is not None and last[0] is m and last[1][:2] == key[:2] and last[1][5] == upstream
+        previous_orn = last[1][3] if same_chain else None
+        nearby = (
+            same_chain
+            and np.linalg.norm(target_p - last[1][2]) <= 0.05
+            and ((orientation_q is None and previous_orn is None)
+                 or (orientation_q is not None and previous_orn is not None
+                     and abs(np.dot(orientation_q, previous_orn)) >= math.cos(0.1)))
+        )
+        reference = np.clip(last[2] if nearby else current, lo, hi)
+        # A small Cartesian change should stay on the same joint branch. A new,
+        # distant request may need more joint travel, but not for a poor solution.
+        local_radius = 0.2 if nearby else 0.8
+        local_lo = np.maximum(lo, reference - local_radius)
+        local_hi = np.minimum(hi, reference + local_radius)
+
+        def accurate(candidate):
+            return candidate[1] < 0.005 and candidate[2] < 0.05
+
+        def solve(seed, lower, upper):
+            s.qpos[qadr] = np.clip(seed, lower, upper)
+            best = (np.inf, np.inf, np.inf, s.qpos[qadr].copy())
+            best_valid = None
+            stagnant = 0
+            limit = max(0, int(max_iterations))
+            for iteration in range(limit + 1):
                 mujoco.mj_kinematics(m, s)
                 mujoco.mj_comPos(m, s)
                 if kind == "site":
@@ -876,16 +904,19 @@ class MuJoCoAdapter(SimAdapter):
                     er = np.asarray(transforms.log_so3(target_R @ cur_R.T))
                     err = np.concatenate([ep, er])
                     J = np.vstack([jacp[:, dadr], jacr[:, dadr]])
-                    err_n = np.linalg.norm(ep) + 0.1 * np.linalg.norm(er)
-                    done = np.linalg.norm(ep) < 1e-4 and np.linalg.norm(er) < 1e-3
+                    re = float(np.linalg.norm(er))
                 else:
                     err = ep
                     J = jacp[:, dadr]
-                    err_n = np.linalg.norm(ep)
-                    done = err_n < 1e-4
-                if err_n < best_err:
-                    best_q, best_err = s.qpos[qadr].copy(), err_n
-                if done or iteration >= max_iterations:
+                    re = 0.0
+                pe = float(np.linalg.norm(ep))
+                score = pe + 0.1 * re
+                stagnant = 0 if score < best[0] - 1e-6 else stagnant + 1
+                if score < best[0]:
+                    best = (score, pe, re, s.qpos[qadr].copy())
+                if accurate((score, pe, re)) and (best_valid is None or score < best_valid[0]):
+                    best_valid = (score, pe, re, s.qpos[qadr].copy())
+                if (pe < 1e-4 and re < 1e-3) or iteration >= limit or stagnant >= 16:
                     break
                 JJt = J @ J.T + lam2 * np.eye(J.shape[0])
                 dq = J.T @ np.linalg.solve(JJt, err)
@@ -896,27 +927,39 @@ class MuJoCoAdapter(SimAdapter):
                 step = np.max(np.abs(dq))
                 if step > 0.2:
                     dq *= 0.2 / step
-                s.qpos[qadr] = np.clip(s.qpos[qadr] + dq, lo, hi)
-            return best_q, best_err
+                s.qpos[qadr] = np.clip(s.qpos[qadr] + dq, lower, upper)
+            return best if best_valid is None else best_valid
 
-        # Seed from the current pose; restart from the rest pose and deterministic
-        # alternatives only when a large reorientation gets stuck on joint limits.
-        tol = 2e-3
-        best_q, best_e = solve(s.qpos[qadr].copy())
-        if best_e > tol:
-            seeds = []
-            if rest is not None:
-                seeds.append(np.clip(rest, lo, hi))
+        def joint_jump(candidate):
+            return float(np.max(np.abs(candidate[3] - reference)))
+
+        selected = solve(current, local_lo, local_hi)
+        if not accurate(selected):
             rng = np.random.default_rng(0)
-            flo, fhi = np.where(np.isfinite(lo), lo, -np.pi), np.where(np.isfinite(hi), hi, np.pi)
-            seeds += [rng.uniform(flo, fhi) for _ in range(6)]
-            for seed in seeds:
-                q, e = solve(seed)
-                if e < best_e:
-                    best_q, best_e = q, e
-                if best_e <= tol:
-                    break
-        self._last_ik = (m, key, best_q)
+            candidates = [selected, solve(reference, local_lo, local_hi)]
+            for scale in (0.25, 0.75):
+                seed = reference + rng.normal(0, scale * local_radius, size=len(chain))
+                candidates.append(solve(seed, local_lo, local_hi))
+            valid = [candidate for candidate in candidates if accurate(candidate)]
+            if not valid and not nearby:
+                # Never drive an inaccurate global result through the scene.
+                seeds = [reference]
+                if rest is not None:
+                    seeds.append(rest)
+                global_rng = np.random.default_rng(0)
+                flo, fhi = np.where(np.isfinite(lo), lo, -np.pi), np.where(np.isfinite(hi), hi, np.pi)
+                seeds.extend(global_rng.uniform(flo, fhi) for _ in range(6))
+                valid = [candidate for seed in seeds if accurate(candidate := solve(seed, lo, hi))]
+            selected = (min(valid, key=joint_jump) if valid
+                        else min(candidates, key=lambda candidate: candidate[0]))
+
+        _, pe, re, best_q = selected
+        degraded = not accurate(selected)
+        jump = joint_jump(selected)
+        if degraded and (not same_chain or not last[3]):
+            _log(f"IK degraded: position error={pe * 100:.1f} cm, rotation error={re:.2f} rad, "
+                 f"max joint target change={jump:.2f} rad; using local solution")
+        self._last_ik = (m, key, best_q, degraded, degraded and jump >= local_radius - 1e-6)
         for k, q in zip(chain, best_q):
             out[k] = float(q)
         return out

@@ -92,6 +92,34 @@ class TestMuJoCoAdapter(unittest.TestCase):
         for j, q in zip(self.joints, q0):
             self.a.reset_joint_state(self.robot, j, q)
 
+    def test_ik_keeps_joint_branch_on_unreachable_neighboring_waypoints(self):
+        # The drawer hover/descent, in the arm base frame, without kitchen contacts.
+        a = self.a
+        q0, _ = a.get_joint_positions_velocities(self.robot, self.joints)
+        rest = [(j.lower_limit + j.upper_limit) / 2 for j in a.get_movable_joints(self.robot)]
+        home, hover, grasp = (np.array(p) for p in
+                              ([0.50, 0, 0.2445], [0.739, 0.003, 0.903], [0.739, 0.003, 0.743]))
+        try:
+            home_q = a.inverse_kinematics(self.robot, self.ee, home,
+                                          a.quat_from_euler([0, np.pi, -np.pi]), rest_poses=rest)
+            for joint, value in zip(self.joints, home_q):
+                a.reset_joint_state(self.robot, joint, value)
+            positions = np.vstack([np.linspace(home, hover, 20), np.linspace(hover, grasp, 15)[1:]])
+            yaws = np.r_[np.linspace(-np.pi, -np.pi - 1.571, 20), np.full(14, -np.pi - 1.571)]
+            max_jump = 0.0
+            for position, yaw in zip(positions, yaws):
+                q = a.inverse_kinematics(self.robot, self.ee, position,
+                                         a.quat_from_euler([0, np.pi, yaw]), rest_poses=rest)
+                max_jump = max(max_jump, np.max(np.abs(np.subtract(q[:7], home_q[:7]))))
+                a.set_joint_positions(self.robot, self.joints[:7], q[:7])
+                a.step()
+                a.step()
+                home_q = q
+            self.assertLess(max_jump, 0.21)
+        finally:
+            for joint, value in zip(self.joints, q0):
+                a.reset_joint_state(self.robot, joint, value)
+
     def test_camera_unprojection_off_axis(self):
         a = self.a
         for eye in ([0.0, 0.0, 2.0], [1.5, -0.8, 1.2]):

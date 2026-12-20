@@ -108,3 +108,8 @@ were uploaded and verified. The full prompt, code, and console logs remain local
 Remaining work includes hinge-task contact QA across perturbed assets,
 finished LLM validation, `pick_and_place`, native FR3, mobile
 base/navigation, and remote simulation.
+
+The [IK continuity follow-up](../plans/molmospaces.md) records the drawer
+replay, current simulator regressions, and later refrigerator and
+microwave rollouts. The results above describe the initial integration,
+not the continuity patch.
