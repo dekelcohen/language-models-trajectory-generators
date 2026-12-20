@@ -8,6 +8,40 @@ Detailed grasp checks: [Plug insertion: pickup, in-hand tip, and seating](../../
 Door status: see [`open_door.md`](open_door.md) (door:hidden: PyBullet SUCCESS 2/2 on 2026-11-11;
 Genesis SUCCESS 1/1 on 2026-11-12, 71 deg, after the force-limited press / torsional friction fixes).
 
+## Dec 17 evening: Bedrock Sonnet 5.5 reproduction
+
+Genesis CPU, Franka, USB-A scan-first; Bedrock `aws-eu.anthropic.claude-sonnet-5-5`
+(medium, 4096 output tokens), Terra low for perception and medium for review.
+Reference uses the default scene; rotated variants use a 154-degree port heading,
+32-degree plug yaw, and HDMI distractor.
+
+| Trial | Revision | Wall | Terra | Bedrock model | Result |
+|---|---|---:|---:|---:|---|
+| `usb_reference_v2_aws_sonnet55_terra_200305` | `b8720fe` | 26.34 min | 38.81 AIC | $1.78 | True-port pointing landed near the opening, but none of nine scan calls confirmed it. Planner marked task unreachable. |
+| `usb_rotated_v2_aws_sonnet55_terra_200305` | `b8720fe` | 32.46 min | 39.12 AIC | $2.06 | No confirmations in 13 scan calls; repeated route stalls and no usable distinct close views. Next model request exceeded reservation allowance. |
+| `usb_rotated_ring_retest_aws_sonnet55_terra_200305` | `dbc4acb` | 23.84 min | 42.16 AIC | $1.96 | Two two-view scanner confirmations, both about 20 mm from the USB-A target offline and consistent with the adjacent distractor. Reviewer did not accept the scan; planner never reached pickup. Next request exceeded reservation allowance. |
+
+**0/3 reached pickup or verified seating.** Total settled Terra usage: 120.51 AIC
+including the credentials smoke test; Bedrock model estimate: $5.80 (excludes
+guardrails/tax). Reservation cutoffs occurred before another request, not at the
+actual spend limit. Local packages are under `outputs/2026-12-17/`; these evening
+packages are not yet verified on Hugging Face.
+
+**Handoff:** Fix (1) candidate evidence/identity: keep actual USB-A evidence distinct
+from a nearby HDMI opening and diagnose why accurate points fail the second-view gate;
+and (2) planner handoff: carry source-tagged, validated scan evidence into review and
+planner results instead of relying on prose. Do not promote a raw two-view geometry
+vote to task success. Keep reachability failures and command-pose vs. measured
+fingertip return errors separate. Then run 2–3 distinct USB-A layouts (not the
+original layouts), with a separate 500 Terra AIC / $6 Bedrock model allowance.
+
+Resume preflight: authenticate AWS SSO using the profile configured in `.env`; add
+the `llm_providers` and `robotic_perception` checkout roots to `PYTHONPATH`.
+Use `vlm_traj` plus the `vlm_genesis` child environment. The command below
+under **Reproduction** shows provider selection; for full trials use
+`--max-planner-iter 6` and the scan-first command. Keep an external five-minute
+progress watchdog and request-time spend reservations.
+
 ## Dec 17 implementation batch
 
 - T3: the planner and insertion skill scan before pickup. Seating reuses the cached

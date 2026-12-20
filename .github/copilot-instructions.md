@@ -23,8 +23,11 @@ Package every rollout under `outputs/<run-date>/<descriptive-run-name>/` (e.g.
 - `videos/`: the rollout videos.
 - the logs (`vlm_traj.log`, and `env_genesis.log` when present).
 - `summary.md`: the task, models, outcome per subtask, wall time, eval metrics and root causes.
+   - Detailed summary (what worked, what didn't work, and why)
 - important images, one folder per subtask attempt (`s<subtask>_a<attempt>/`, e.g. `s1_a2/`) with the
   pointing, segmentation, head and wrist images of that attempt.
+
+- After all rollouts, output to terminal detailed summary (what worked, what didn't work, and why) for each rollout
 
 After long runs on a dev branch, update `docs/status/`, docs and plans, then commit and push.
 Do not commit videos or other very large files.
@@ -94,7 +97,7 @@ different looks, lighting or camera view. Do not write code that only works in t
   the panel swings) over trusting them blindly.
 - Prompt examples and skills: use symbolic values (`p["hinge"]`), not numbers or names from the test
   scene. Keep rollout anecdotes in `docs/status/`, not as rules in `SKILL.md`.
-- Validate on perturbed scenes (`docs/plans/perturb_scenes.md`), not only on the scene you tuned on.
+- Rollouts: Validate on perturbed scenes - ex: plug insertion (`docs/plans/perturb_scenes.md`), not only on the scene you tuned on.
 - **New perception / sensing assumptions or dependencies must be flagged.** Examples: a VLM that
   locates the hinge, a new detector, a new sensor, or a model of the frame. Call them out explicitly
   in the summary to the user. Preferably ask first (plan mode) before adding them.
@@ -110,3 +113,10 @@ the finger width.
 
 So reporting the EE pose in prompts is realistic. Sim gives it exactly; do not rely on
 sub-cm agreement between the measured EE and camera-derived object positions.
+
+## Modular and Reusable Skills and code
+
+Skills, prompts, helpers and control code should support as many tasks as possible.
+There will be a skill for every category or even every major task, but if the functionality should be shared among tasks - create a code or prompts/skills that are reused across tasks.
+Example: active-vision skill was not created as part of plug insertion, even though it is the first task that uses it.
+If unsure and observe the generated code can benefit other/future tasks - ask for clarifying generalization and modularity questions
