@@ -22,8 +22,13 @@ REACH_Z_BAND = (0.12, 0.9)       # target heights a floor-mounted Panda handles 
 MAX_PEDESTAL = 1.25              # permit a raised mount for wall-mounted appliances (m)
 PEDESTAL_WORK_HEIGHT = 0.7       # nominal target above a raised Panda mount (m)
 BASE_HALF_WIDTH = 0.15           # clearance behind base; also the pedestal half-width (m)
-HOME_FRONT_OF_FACE = 0.2         # EE home: this far in front of the target face ...
-HOME_ABOVE_TARGET = 0.12         # ... and this far above the target centre (m)
+# EE home search (sim_envs.molmospaces.simenv._home_out_of_view): Panda top-down workspace priors.
+PANDA_SHOULDER_Z = 0.333          # shoulder height above the mount (Panda kinematics)
+HOME_RADIUS = (0.3, 0.6)          # horizontal EE distance from the base (m)
+HOME_FORWARD = (0.0, 0.15, 0.3)   # toward the target face (m)
+HOME_SIDE = (-0.5, -0.4, -0.3, -0.15, 0.0, 0.15, 0.3, 0.4, 0.5)   # across the face (m)
+HOME_HEIGHTS = (0.35, 0.5, 0.65)  # above the mount (m)
+HOME_CLEARANCE = 0.1              # free space around the home arm path (m)
 CAM_DISTANCE, CAM_PITCH, CAM_SIDE_DEG = 1.7, -32.0, 30.0
 PROBE_STEP = 0.08                # joint probe (rad or m) used to find the opening direction
 _ANALYSIS_PREFIX = "placement/"
@@ -123,6 +128,8 @@ class SimEnvMolmo(SimEnvBase):
         # Front face: furthest geom-AABB corner of the moving part along the opening normal.
         ids = [b for b in range(m.nbody) if self._is_desc(m, b, body)]
         reach = 0.0
+        across = np.array([-n[1], n[0], 0.0])
+        span = {"a": [np.inf, -np.inf], "z": [np.inf, -np.inf]}
         for g in range(m.ngeom):
             if m.geom_bodyid[g] not in ids:
                 continue
@@ -130,9 +137,13 @@ class SimEnvMolmo(SimEnvBase):
             R = d.geom_xmat[g].reshape(3, 3)
             p = d.geom_xpos[g] + R @ ctr
             reach = max(reach, float((p - c0) @ n + np.abs(R.T @ n) @ half))
+            for key, u in (("a", across), ("z", np.array([0.0, 0.0, 1.0]))):
+                mid, ext = float((p - c0) @ u), float(np.abs(R.T @ u) @ half)
+                span[key] = [min(span[key][0], mid - ext), max(span[key][1], mid + ext)]
         face = c0 + n * reach
         return dict(joint=m.joint(j).name, body=m.body(body).name, lo=lo, hi=hi,
-                    open_sign=open_sign, normal=n, centre=c0, face=face)
+                    open_sign=open_sign, normal=n, centre=c0, face=face,
+                    span_across=span["a"], span_z=span["z"])
 
     def _free_distance(self, m, d, origin, direction, own_root):
         """Free space along ``direction``, ignoring the target's own furniture tree."""
@@ -208,6 +219,7 @@ class SimEnvMolmo(SimEnvBase):
         m = self._analysis_model()
         d = mj.MjData(m)
         mj.mj_forward(m, d)
+        self._analysis = (m, d)
         need = self.params["standoff"] + BASE_HALF_WIDTH
         best, rejected = None, []
         for j in self._candidates(m):
@@ -254,9 +266,7 @@ class SimEnvMolmo(SimEnvBase):
         yaw = math.atan2(-n[1], -n[0])
         config.base_start_position_franka = [float(base_xy[0]), float(base_xy[1]), base_z]
         config.base_start_orientation_e_franka = [0.0, 0.0, yaw]
-        home_xy = c[:2] + n[:2] * HOME_FRONT_OF_FACE
-        config.ee_start_position = [float(home_xy[0]), float(home_xy[1]),
-                                    float(max(z + HOME_ABOVE_TARGET, base_z + 0.3))]
+        config.ee_start_position = self._home_out_of_view(np.array([base_xy[0], base_xy[1], base_z]))
         config.ee_start_orientation_e = [0.0, math.pi, yaw - math.pi]
         self.base_pose = (config.base_start_position_franka, yaw)
         logger.info(f"[molmo] setup task={self.spec.task} xml={self.xml} target={t['body']} "
@@ -267,7 +277,8 @@ class SimEnvMolmo(SimEnvBase):
     def get_ee_start_pose(self):
         return list(config.ee_start_position), list(config.ee_start_orientation_e)
 
-    def configure_cameras(self):
+    def _camera_params(self):
+        """Head-camera spherical framing (target, yaw_deg) from the chosen target's face."""
         t = self.target
         n, c = t["normal"], t["face"]
         target = c + n * (self.params["standoff"] * 0.35)
@@ -275,7 +286,82 @@ class SimEnvMolmo(SimEnvBase):
         f = -n[:2]
         f = np.array([f[0] * math.cos(side) - f[1] * math.sin(side),
                       f[0] * math.sin(side) + f[1] * math.cos(side)])
-        yaw_deg = math.degrees(math.atan2(-f[0], f[1]))
+        return target, math.degrees(math.atan2(-f[0], f[1]))
+
+    def _face_points(self):
+        """3x3 grid over the target's front face (corners, edge midpoints, centre)."""
+        t = self.target
+        n, c = t["normal"], t["face"]
+        across = np.array([-n[1], n[0], 0.0])
+        a_lo, a_hi = t.get("span_across", (0.0, 0.0))
+        z_lo, z_hi = t.get("span_z", (0.0, 0.0))
+        return [c + a * across + np.array([0.0, 0.0, zz])
+                for a in (a_lo, (a_lo + a_hi) / 2, a_hi) for zz in (z_lo, (z_lo + z_hi) / 2, z_hi)]
+
+    def _path_clear(self, points, clearance=HOME_CLEARANCE):
+        """Scene-geometry rays along the polyline, plus around and below its end, are free."""
+        m, d = self._analysis
+        for a, b in zip(points[:-1], points[1:]):
+            seg = np.asarray(b, float) - np.asarray(a, float)
+            length = float(np.linalg.norm(seg))
+            if length > 1e-6 and self._free_distance(m, d, a, seg / length, None) < length + clearance:
+                return False
+        end = np.asarray(points[-1], float)
+        for u in ([1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, -1]):
+            if self._free_distance(m, d, end, np.asarray(u, float), None) < clearance:
+                return False
+        return True
+
+    def _home_out_of_view(self, base):
+        """EE home beside the base, out of the head camera's view of the target face.
+
+        Candidates lie within the Panda's comfortable top-down workspace around its base
+        (HOME_RADIUS, HOME_HEIGHTS above the mount). Each gets an approximate arm polyline
+        (shoulder -> raised elbow -> EE); the chosen one maximises the smallest angle, seen
+        from the head camera, between any arm point in front of the face and any face point.
+        """
+        from sim_adapter.camera_math import spherical_camera_pose
+        n = self.target["normal"]
+        across = np.array([-n[1], n[0], 0.0])
+        target, yaw_deg = self._camera_params()
+        cam = np.asarray(spherical_camera_pose([float(v) for v in target], CAM_DISTANCE, yaw_deg, CAM_PITCH)[0],
+                         dtype=float)
+        face = self._face_points()
+        shoulder = base + np.array([0.0, 0.0, PANDA_SHOULDER_Z])
+        best = None
+        for fwd in HOME_FORWARD:
+            for side in HOME_SIDE:
+                if not HOME_RADIUS[0] <= math.hypot(fwd, side) <= HOME_RADIUS[1]:
+                    continue
+                for up in HOME_HEIGHTS:
+                    ee = base - n * fwd + across * side + np.array([0.0, 0.0, up])
+                    elbow = (shoulder + ee) / 2 + np.array([0.0, 0.0, 0.15])
+                    if not self._path_clear([shoulder, elbow, ee]):
+                        continue
+                    arm = [shoulder + s * (elbow - shoulder) for s in np.linspace(0, 1, 4)] + \
+                          [elbow + s * (ee - elbow) for s in np.linspace(0, 1, 5)[1:]]
+                    score = math.pi
+                    for f in face:
+                        ray = f - cam
+                        dist = np.linalg.norm(ray)
+                        for p in arm:
+                            v = p - cam
+                            if np.linalg.norm(v) >= dist:
+                                continue        # behind the face: cannot occlude it
+                            cosang = float(v @ ray) / (np.linalg.norm(v) * dist)
+                            score = min(score, math.acos(np.clip(cosang, -1.0, 1.0)))
+                    key = (round(score, 3), -abs(side), up)
+                    if best is None or key > best[0]:
+                        best = (key, ee)
+        if best is None:
+            raise RuntimeError(f"molmospaces:{self.spec.task}: no collision-free EE home beside the base")
+        (score, _, _), ee = best
+        logger.info(f"[molmo] home out of head view: ee={np.round(ee, 3).tolist()} "
+                    f"min arm-face angle={math.degrees(score):.1f} deg")
+        return [float(v) for v in ee]
+
+    def configure_cameras(self):
+        target, yaw_deg = self._camera_params()
         from sim_adapter.camera_math import spherical_camera_pose
         config.camera_distance = CAM_DISTANCE
         config.camera_yaw = yaw_deg

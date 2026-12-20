@@ -46,8 +46,10 @@ truth and must **not** be used as agent code. The agent gets calibrated RGB-D,
 proprioception and task text, not the selected joint, collision geometry, or
 success metric. Its Molmo state is `{}`. The setup uses geometry only to mount the
 robot/camera and pre-open close tasks. The child logs `MOLMO_EVAL` separately.
-No new sensor or perception provider is required. MuJoCo robot segmentation and
-touch/torque control are not implemented.
+No new sensor or perception provider is required. MuJoCo robot segmentation is
+not implemented. Since 2026-12-20, MuJoCo supports torque control and the
+joint-torque external-force estimate used by touch skills. Setup also chooses
+an EE home that keeps the arm out of the head camera's view of the target.
 
 ## Validation
 

@@ -150,6 +150,12 @@ def _process_affordance_points(ctx, command, analysis_text, points, captured_fre
         "points_2d": points_xy,
         "points_3d": [None if wp is None else list(np.array(wp).flatten()) for wp in world_points],
     })
+    # Latest planner pointing, cross-checked by detect_object (api._apply_planner_pointing).
+    ctx.api.planner_pointing = [
+        {"label": labels[i] if i < len(labels) else object_name,
+         "position": [float(v) for v in np.array(wp).flatten()[:3]]}
+        for i, wp in enumerate(world_points) if wp is not None]
+    logger.info(PROGRESS + f"Planner pointing kept for detect_object: {ctx.api.planner_pointing}" + ENDC)
 
     lines = ["AFFORDANCE POINTS (head-camera world coordinates, best-first; "
              "'coarse wrist target' points are for framing a close-up, not closing the jaws):"]
@@ -194,6 +200,8 @@ def run_scene_perception(ctx, command):
         .replace("[INSERT AFFORDANCE POINTING SECTION]", affordance_section)
     )
     image_paths = [config.rgb_image_head_path] if args.lm_images else None
+    if ctx.api is not None:
+        ctx.api.planner_pointing = []   # never cross-check against a previous turn's points
     captured_fresh = _capture_fresh_head_image(ctx)
     ctx.scene_analysis_image_path = _save_scene_analysis_image(ctx)
     try:

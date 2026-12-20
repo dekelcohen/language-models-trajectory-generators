@@ -133,7 +133,7 @@ def _press_lever(api, press_m, press_force):
         api.logger.info(f"[door_open] lever press (force-limited {press_force:.0f} N): {oc}, "
                         f"{res.get('travel_mm')} mm, {res.get('contact_N')} N")
         return {"mode": "force", "outcome": oc, "travel_mm": res.get("travel_mm")}
-    if oc == "disabled" and getattr(getattr(api, "args", None), "sim", None) == "genesis":
+    if oc == "disabled" and getattr(getattr(api, "args", None), "sim", None) in config.TORQUE_CONTROL_SIMS:
         api.logger.info("[door_open] lever press skipped: no force feedback (--no-touch) on a torque-driven arm")
         return {"mode": "skipped"}
     st = api.get_robot_state()

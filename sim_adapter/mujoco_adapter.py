@@ -101,6 +101,7 @@ class MuJoCoAdapter(SimAdapter):
         self._next_handle = 1
         self._patches = []          # callables(model) re-applied after every compile
         self._actuators = {}        # full joint name -> actuator name
+        self._torque_mode = {}      # full joint name -> (kp, biasprm[:3]) saved while commanding torque
         self._asset_roots = [_REPO_ROOT]
         self._renderers = {}        # (w, h) -> mujoco.Renderer, tied to self.model
         self._renderer_model = None
@@ -204,6 +205,15 @@ class MuJoCoAdapter(SimAdapter):
                 self.model, self.data = self.spec.recompile(self.model, self.data)
             for patch in self._patches:
                 patch(self.model)
+            if self._torque_mode:
+                # The recompile restored the position servos from the spec; hold where we are.
+                for full in self._torque_mode:
+                    jid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, full)
+                    aid = self._actuator_id(full)
+                    if jid >= 0 and aid is not None:
+                        self.data.ctrl[aid] = self.data.qpos[self.model.jnt_qposadr[jid]]
+                _log(f"recompile: {len(self._torque_mode)} torque-commanded joints back to position hold")
+                self._torque_mode.clear()
             mujoco.mj_forward(self.model, self.data)
             self._dirty = False
             if self._viewer is not None:
@@ -694,6 +704,7 @@ class MuJoCoAdapter(SimAdapter):
         d.qvel[m.jnt_dofadr[jid]] = 0.0
         aid = self._actuator_id(m.joint(jid).name)
         if aid is not None:
+            self._position_mode(m.joint(jid).name)
             d.ctrl[aid] = float(position)
         mujoco.mj_forward(m, d)
 
@@ -772,7 +783,74 @@ class MuJoCoAdapter(SimAdapter):
         jid = self._resolve_joint(body, joint)
         full = self.model.joint(jid).name
         self._ensure_actuator(full)
+        self._position_mode(full)
         self.data.ctrl[self._actuator_id(full)] = float(target)
+
+    # --- torque control (touch skills; libfranka-style torque interface) --------
+    def supports_torque_control(self):
+        return True
+
+    def _dofs(self, body, joints):
+        m, _ = self._ensure()
+        return [int(m.jnt_dofadr[self._resolve_joint(body, j)]) for j in joints]
+
+    def get_link_jacobian(self, body, link, joints, local_point=None):
+        m, d = self._ensure()
+        kind, lid = self._link_ref(body, link)
+        if lid < 0:
+            raise KeyError(f"MuJoCoAdapter: link {link!r} not found")
+        if kind == "site":
+            pos, R, bid = d.site_xpos[lid], d.site_xmat[lid].reshape(3, 3), int(m.site_bodyid[lid])
+        else:
+            pos, R, bid = d.xpos[lid], d.xmat[lid].reshape(3, 3), int(lid)
+        point = np.array(pos, dtype=float)
+        if local_point is not None:
+            point = point + R @ np.asarray(local_point, dtype=float).reshape(3)
+        jacp, jacr = np.zeros((3, m.nv)), np.zeros((3, m.nv))
+        mujoco.mj_jac(m, d, jacp, jacr, point, bid)
+        return np.vstack([jacp, jacr])[:, self._dofs(body, joints)]
+
+    def get_gravity_torques(self, body, joints):
+        """Gravity torque the controller must still supply at the current q (zero velocity).
+
+        The arm's links are gravity-compensated by the simulator (``configure_motor_gains``),
+        like the Franka controller that removes gravity before a user torque command, so this
+        is only the uncompensated remainder (~0 for the robot itself).
+        """
+        m, d = self._ensure()
+        s = getattr(self, "_gravity_data", None)
+        if s is None or s[0] is not m:
+            s = self._gravity_data = (m, mujoco.MjData(m))
+        sd = s[1]
+        sd.qpos[:] = d.qpos
+        sd.qvel[:] = 0.0
+        mujoco.mj_forward(m, sd)
+        return np.asarray(sd.qfrc_bias - sd.qfrc_gravcomp, dtype=float)[self._dofs(body, joints)]
+
+    def set_joint_torques(self, body, joints, torques):
+        """Command joint torques (forces for prismatic joints) through each joint's actuator,
+        switched to a pure motor (gain 1, no bias). The actuator force limit still applies.
+        A later position command (``set_joint_position``) restores the servo."""
+        for j, tau in zip(joints, torques):
+            jid = self._resolve_joint(body, j)
+            full = self.model.joint(jid).name
+            self._ensure_actuator(full)
+            m, d = self._ensure()
+            aid = self._actuator_id(full)
+            if full not in self._torque_mode:
+                self._torque_mode[full] = (float(m.actuator_gainprm[aid, 0]),
+                                           np.array(m.actuator_biasprm[aid, :3], dtype=float))
+                m.actuator_gainprm[aid, 0] = 1.0
+                m.actuator_biasprm[aid, :3] = 0.0
+            d.ctrl[aid] = float(tau)
+
+    def _position_mode(self, full):
+        saved = self._torque_mode.pop(full, None)
+        aid = self._actuator_id(full)
+        if saved is None or aid is None:
+            return
+        self.model.actuator_gainprm[aid, 0] = saved[0]
+        self.model.actuator_biasprm[aid, :3] = saved[1]
 
     def set_joint_positions(self, body, joints, targets, forces=None, position_gains=None):
         for j, t in zip(joints, targets):

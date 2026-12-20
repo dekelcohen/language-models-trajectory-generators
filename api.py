@@ -352,6 +352,8 @@ class API:
             self.logger.info(PROGRESS + f"Warning: failed to save segmentation overlay: {e}" + ENDC)
 
         masks = utils.get_segmentation_mask(model_predictions, config.segmentation_threshold)
+        masks, segmentation_texts = self._apply_planner_pointing(
+            segmentation_text, masks, segmentation_texts, depth_array)
 
         if self.args.save_grasp_inputs:
             self._save_seg_masks(masks, segmentation_texts)
@@ -408,6 +410,94 @@ class API:
                 print("Orientation along longer side (width):", np.around(bounding_cubes_orientations[i][0], 3), "\n")
 
         self.task.segmentation_count += 1
+
+    _POINTING_STOPWORDS = {"the", "a", "an", "of", "on", "to", "and", "with", "for", "in", "at", "its",
+                           "coarse", "wrist", "target", "point", "grasp", "best", "left", "right",
+                           "top", "bottom", "upper", "lower", "middle", "center", "centre"}
+
+    @classmethod
+    def _pointing_words(cls, text):
+        return [w for w in re.findall(r"[a-z]+", str(text).lower()) if w not in cls._POINTING_STOPWORDS]
+
+    @classmethod
+    def _pointing_matches(cls, query, label):
+        """Does a planner affordance label refer to the queried object (part)? Head nouns overlap."""
+        q, lab = cls._pointing_words(query), cls._pointing_words(label)
+        return bool(q and lab) and (q[-1] in lab or lab[-1] in q)
+
+    def _apply_planner_pointing(self, segmentation_text, masks, segmentation_texts, depth_array):
+        """Planner pointing takes precedence over segmentation in the first attempts.
+
+        The planner's scene analysis points at the target part on the head image (3D via
+        depth). A mask that does not contain the pointed pixel of the same part is rejected
+        (e.g. the segmenter picked the arm in front of a handle). With no agreeing mask, the
+        detection is the depth-consistent patch around the pointed point. From attempt
+        ``config.detect_pointing_first_attempts + 1`` on, segmentation is used alone.
+        Returns ``(masks, segmentation_texts)``.
+        """
+        attempt = getattr(self.task, "attempt_number", 0) or 0
+        points = [p for p in (getattr(self, "planner_pointing", None) or [])
+                  if self._pointing_matches(segmentation_text, p.get("label", ""))]
+        if attempt >= config.detect_pointing_first_attempts or not points:
+            return masks, segmentation_texts
+        h, w = np.asarray(depth_array).shape[:2]
+        pixels = []
+        for p in points:
+            px = utils.project_3d_world_pos_to_2d_pixel(
+                self.head_camera_position, self.head_camera_orientation_q, "head", (w, h),
+                np.asarray(p["position"], dtype=float), self.cam_info)
+            if px and 0 <= px[0] < w and 0 <= px[1] < h:
+                pixels.append((int(px[0]), int(px[1]), p))
+        if not pixels:
+            self.logger.info(PROGRESS + f"[pointing] planner points for '{segmentation_text}' project "
+                             "outside the head image; keeping segmentation." + ENDC)
+            return masks, segmentation_texts
+
+        import cv2
+        tol = max(1, int(round(config.detect_pointing_mask_tol_frac * min(w, h))))
+        kernel = np.ones((2 * tol + 1, 2 * tol + 1), np.uint8)
+        keep = []
+        for i, mask in enumerate(masks):
+            arr = mask.detach().cpu().numpy() if hasattr(mask, "detach") else np.asarray(mask)
+            arr = np.squeeze(arr)
+            if arr.shape != (h, w):
+                continue
+            grown = cv2.dilate((arr > 0).astype(np.uint8), kernel) > 0
+            if any(grown[v, u] for u, v, _ in pixels):
+                keep.append(i)
+        self.logger.info(PROGRESS + f"[pointing] attempt {attempt + 1}: '{segmentation_text}' planner pixels "
+                         f"{[(u, v) for u, v, _ in pixels]}; masks agreeing {keep} of {len(masks)}" + ENDC)
+        if keep:
+            if len(keep) < len(masks):
+                self.logger.info(WARNING + f"[pointing] rejected {len(masks) - len(keep)} '{segmentation_text}' "
+                                 "detection(s) off the planner's pointed pixel" + ENDC)
+            texts = [segmentation_texts[i] if i < len(segmentation_texts) else segmentation_text for i in keep]
+            return [masks[i] for i in keep], texts
+
+        u0, v0, best = pixels[0]
+        target = np.asarray(best["position"], dtype=float)
+        r = max(2, int(round(config.detect_pointing_window_frac * min(w, h))))
+        patch = np.zeros((h, w), dtype=np.uint8)
+        for v in range(max(0, v0 - r), min(h, v0 + r + 1)):
+            for u in range(max(0, u0 - r), min(w, u0 + r + 1)):
+                z = float(depth_array[v, u])
+                if not np.isfinite(z):
+                    continue
+                wp = np.asarray(utils.get_world_point_world_frame(
+                    self.head_camera_position, self.head_camera_orientation_q, "head", (w, h),
+                    [u, v, z], cam_info=self.cam_info), dtype=float).flatten()[:3]
+                if np.linalg.norm(wp - target) <= config.detect_pointing_patch_m:
+                    patch[v, u] = 1
+        if patch.sum() < 3:
+            self.logger.info(WARNING + f"[pointing] no depth patch at planner point {(u0, v0)}; "
+                             "keeping segmentation." + ENDC)
+            return masks, segmentation_texts
+        self.logger.info(WARNING + f"[pointing] segmentation of '{segmentation_text}' disagrees with the "
+                         f"planner's point {np.round(target, 3).tolist()}: using a {int(patch.sum())}-px "
+                         "depth patch around the point instead" + ENDC)
+        print(f"Note: the segmentation of {segmentation_text} disagreed with the scene-analysis affordance "
+              "point; the detection below is the surface around that point (dimensions approximate).")
+        return [patch], [segmentation_text]
 
     def _load_head_robot_mask(self):
         """Robot self-mask of the last head capture (bool HxW) or None (sim without segmentation)."""

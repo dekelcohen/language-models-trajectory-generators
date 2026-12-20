@@ -111,6 +111,41 @@ Candidate fixes, to evaluate before adopting:
 - Raise the head-camera resolution.
 - Check `reached` before closing the gripper.
 
+Implemented on 2026-12-20 (not yet validated by a live rollout):
+
+- **Arm out of the head view.** `SimEnvMolmo._home_out_of_view` picks the EE
+  home among collision-free candidates beside the base: within 0.3-0.6 m
+  horizontally and 0.35-0.65 m above the mount, with the arm path
+  ray-checked against the scene. It keeps the candidate whose approximate
+  arm polyline is angularly farthest, from the head camera, from a 3x3 grid
+  over the target face. Rendered start views no longer show the arm over the
+  fridge or microwave handles (smallest arm-to-face angle is 6-10 degrees).
+  The home is reached within 2 cm, except about 7 cm for the dishwasher.
+  Separately, the dishwasher head view is blocked by the countertop with both
+  the old and the new code (a camera-framing problem).
+- **Planner pointing first.** Scene perception keeps its 3D affordance
+  points on the API (`planner_pointing`). For the first
+  `config.detect_pointing_first_attempts` (2) attempts, `detect_object`
+  projects the points whose label matches the query (same head noun) into
+  the head image. It drops segmentation masks that do not contain a pointed
+  pixel. If no mask agrees, it replaces them with the depth-consistent
+  patch around the best point and prints a one-line note to the agent. From
+  the third attempt on, segmentation is used alone. No skill or prompt text
+  changed. No new perception model: this reuses the planner's pointing VLM
+  output.
+- **MuJoCo force sensing.** The MuJoCo adapter implements the torque
+  interface:
+  - `get_link_jacobian` comes from `mj_jac`.
+  - `get_gravity_torques` returns the uncompensated remainder, about 0
+    because the arm uses `gravcomp`, as with libfranka.
+  - `set_joint_torques` switches the joint's actuator to a motor; a later
+    position command restores the servo.
+
+  The external wrench `-pinv(J^T)(tau - g)` recovers an applied force within
+  1 N in `tests/test_mujoco_adapter.py`. Touch skills such as
+  `touch-guided-pull` are now listed with `--sim mujoco --touch`
+  (`config.TORQUE_CONTROL_SIMS`).
+
 ## Next work
 
 1. Use the rollout evidence to improve hinge-task coverage. Verify a

@@ -116,7 +116,7 @@ def build_arg_parser():
 
     simg = parser.add_argument_group("simulator, robot & task")
     simg.add_argument("-r", "--robot", choices=["sawyer", "franka"], default="sawyer", help="select robot")
-    simg.add_argument("--touch", action=argparse.BooleanOptionalAction, default=True, help="touch-guided skills (force-feedback insertion via insert_with_touch); active only on simulators with torque control (genesis). --no-touch hides the skill and disables the API (default: True)")
+    simg.add_argument("--touch", action=argparse.BooleanOptionalAction, default=True, help="touch-guided skills (force-feedback insertion via insert_with_touch); active only on simulators with torque control (genesis, mujoco). --no-touch hides the skill and disables the API (default: True)")
     simg.add_argument("-s", "--sim", choices=["pybullet", "genesis", "mujoco", "metaworld"], default=None, help="select simulator backend (default: pybullet; mujoco for molmospaces:* tasks). genesis/mujoco run in their own env; see GENESIS_PYTHON / MUJOCO_PYTHON")
     simg.add_argument("--transport", choices=["auto", "pipe", "ws"], default="auto", help="connection transport override; auto: pipe for pybullet, ws for metaworld")
     simg.add_argument("--task", type=str, default="sawyer_door_v3",

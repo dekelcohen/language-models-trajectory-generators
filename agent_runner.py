@@ -457,8 +457,9 @@ def make_skill_session(ctx, scope):
 
     session = SkillSession(ctx.skills_root, scope, ctx.logger, enabled=ctx.skills_root is not None)
     args = ctx.args
-    # Skills that need touch (torque control) are listed only where it exists: genesis + --touch.
-    if not (getattr(args, "touch", True) and getattr(args, "sim", None) == "genesis"):
+    # Skills that need touch (torque control) are listed only where it exists: --touch on a
+    # simulator whose adapter implements supports_torque_control().
+    if not (getattr(args, "touch", True) and getattr(args, "sim", None) in config.TORQUE_CONTROL_SIMS):
         session.index = [m for m in session.index if "touch" not in (m.metadata.get("requires") or [])]
     return session
 

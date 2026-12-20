@@ -354,7 +354,7 @@ class ShippedSkillsTest(unittest.TestCase):
         self.assertIn("angle_long", body)
         self.assertIn("Sliding cabinet", body)
 
-    def test_touch_skill_listed_only_on_genesis_with_touch(self):
+    def test_touch_skill_listed_only_with_torque_control_and_touch(self):
         from types import SimpleNamespace
         from agent_runner import make_skill_session
 
@@ -364,7 +364,9 @@ class ShippedSkillsTest(unittest.TestCase):
             return {m.name for m in make_skill_session(ctx, "subtask").index}
 
         self.assertIn("touch-guided-insertion", names("genesis", True))
+        self.assertIn("touch-guided-pull", names("mujoco", True))
         self.assertNotIn("touch-guided-insertion", names("genesis", False))
+        self.assertNotIn("touch-guided-pull", names("mujoco", False))
         self.assertNotIn("touch-guided-insertion", names("pybullet", True))
         self.assertIn("open-close-door-cabinet-drawer", names("pybullet", True))
 

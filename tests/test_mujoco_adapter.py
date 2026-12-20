@@ -183,5 +183,81 @@ class TestMuJoCoAdapter(unittest.TestCase):
         self.assertNotIn(h, self.a._markers)
 
 
+@unittest.skipIf(MUJOCO_ERR is not None, f"mujoco not importable ({MUJOCO_ERR})")
+class TestMuJoCoTorque(unittest.TestCase):
+    """Torque interface used by touch skills: Jacobian, gravity, torque mode, external wrench."""
+
+    def setUp(self):
+        import config
+        from robot_profiles import get_robot_profile
+        from sim_adapter.mujoco_adapter import MuJoCoAdapter
+
+        profile = get_robot_profile("franka")
+        a = MuJoCoAdapter()
+        a.connect(False)
+        a.set_asset_search_path()
+        self.robot = a.load_urdf(profile.urdf, [0, 0, 0], [0, 0, 0, 1], fixed_base=True)
+        self.joints = [j.index for j in a.get_movable_joints(self.robot)]
+        self.arm = self.joints[:7]
+        self.ee = a.get_link_index_by_name(self.robot, profile.ee_link_name)
+        for j, q in zip(self.joints, config.joint_start_positions_franka):
+            a.reset_joint_state(self.robot, j, q)
+        a.configure_motor_gains(self.robot, self.joints, kp=profile.genesis_kp, kv=profile.genesis_kv,
+                                force_range=profile.genesis_force_range)
+        a.set_gravity(0, 0, -9.81)
+        a.build()
+        self.a = a
+        self.addCleanup(a.disconnect)
+
+    def _tip(self, local):
+        p, q = self.a.get_link_pose(self.robot, self.ee)
+        from scipy.spatial.transform import Rotation
+        return np.asarray(p) + Rotation.from_quat(q).apply(local)
+
+    def test_jacobian_matches_finite_difference(self):
+        local = [0.0, 0.0, 0.05]
+        J = self.a.get_link_jacobian(self.robot, self.ee, self.arm, local_point=local)
+        self.assertEqual(J.shape, (6, 7))
+        q0, _ = self.a.get_joint_positions_velocities(self.robot, self.arm)
+        p0, eps = self._tip(local), 1e-5
+        for i, j in enumerate(self.arm):
+            self.a.reset_joint_state(self.robot, j, q0[i] + eps)
+            np.testing.assert_allclose((self._tip(local) - p0) / eps, J[:3, i], atol=1e-3)
+            self.a.reset_joint_state(self.robot, j, q0[i])
+
+    def test_torque_mode_round_trip(self):
+        m = self.a.model
+        aid = self.a._actuator_id(m.joint(self.a._joint_id(self.arm[0])).name)
+        gain = float(m.actuator_gainprm[aid, 0])
+        g = self.a.get_gravity_torques(self.robot, self.arm)
+        self.assertLess(np.abs(g).max(), 0.05)          # arm links are gravity-compensated
+        q0 = self.a.get_joint_state(self.robot, self.arm[0]).position
+        self.a.set_joint_torques(self.robot, self.arm, [5.0] + [0.0] * 6)
+        for _ in range(100):
+            self.a.step()
+        self.assertGreater(self.a.get_joint_state(self.robot, self.arm[0]).position, q0 + 0.05)
+        self.a.set_joint_position(self.robot, self.arm[0], q0)
+        self.assertEqual(float(m.actuator_gainprm[aid, 0]), gain)
+        for _ in range(500):
+            self.a.step()
+        self.assertAlmostEqual(self.a.get_joint_state(self.robot, self.arm[0]).position, q0, places=2)
+
+    def test_external_force_from_joint_torques(self):
+        from touch.state import wrench_from_joint_torques
+
+        m, d = self.a.model, self.a.data
+        kind, lid = self.a._link_ref(self.robot, self.ee)
+        bid = int(m.site_bodyid[lid]) if kind == "site" else int(lid)
+        link = f"b:{m.body(bid).name}"        # xfrc_applied acts at this body's origin
+        force = np.array([0.0, 8.0, -6.0])
+        d.xfrc_applied[bid, :3] = force
+        for _ in range(1500):
+            self.a.step()
+        tau = [self.a.get_joint_state(self.robot, j).applied_torque for j in self.arm]
+        J = self.a.get_link_jacobian(self.robot, link, self.arm)
+        w = wrench_from_joint_torques(J, tau, self.a.get_gravity_torques(self.robot, self.arm))
+        np.testing.assert_allclose(w[:3], force, atol=1.0)
+
+
 if __name__ == "__main__":
     unittest.main()

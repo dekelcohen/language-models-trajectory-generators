@@ -638,6 +638,22 @@ affordance_depth_patch_radius = 2
 # buffer and Genesis's linear metres), so a low percentile means "near" in either.
 affordance_depth_percentile = 10.0
 
+# detect_object vs the planner's scene-analysis affordance points (api._apply_planner_pointing).
+# For the first N attempts of a subtask, a segmentation mask that does not contain the planner's
+# pointed pixel for the same part is rejected (e.g. Moondream segmenting the arm in front of a
+# handle); with no agreeing mask, the detection is rebuilt from the pointed 3D point instead.
+# Later attempts use segmentation alone, in case the pointing itself was wrong.
+detect_pointing_first_attempts = 2
+# Tolerance (fraction of the smaller image side) for "pointed pixel lies on the mask".
+detect_pointing_mask_tol_frac = 0.012
+# Replacement patch: pixels within this window (fraction of the smaller image side) whose
+# back-projected 3D point is within detect_pointing_patch_m of the pointed point.
+detect_pointing_window_frac = 0.06
+detect_pointing_patch_m = 0.05
+
+# Simulators whose adapter implements supports_torque_control() (touch skills, force sensing).
+TORQUE_CONTROL_SIMS = ("genesis", "mujoco")
+
 # Output - ANSI escape color codes:
 OK = "\033[92m"       # Bright Green
 PROGRESS = "\033[97m" # Bright White
